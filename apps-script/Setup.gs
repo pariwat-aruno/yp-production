@@ -44,14 +44,14 @@ const SHEET_HEADERS = {
     'source', 'status',
     'created_by', 'created_at',
     'approved_by', 'approved_at',
-    'assigned_to_emp_code',
+    'current_stage',           // ปัจจุบัน: weighing/mixing/.../ready_to_ship (station-based)
     'started_at', 'completed_at', 'finalized_at',
     'cost_total', 'note',
     // OEM tracking fields (PM แก้ได้)
-    'due_date',                // 'yyyy-MM-dd' กำหนดส่งให้ลูกค้า
-    'po_number',               // หมายเลข PO ของลูกค้า
-    'customer_contact_person', // override ของ OEM_Vendors.contact_person
-    'customer_phone',          // override ของ OEM_Vendors.phone
+    'due_date',
+    'po_number',
+    'customer_contact_person',
+    'customer_phone',
   ],
   'Job_Materials': [
     'job_material_id', 'job_id', 'material_id',
@@ -59,9 +59,18 @@ const SHEET_HEADERS = {
     'lot_id', 'reservation_id',
     'status', 'created_at',
   ],
-  'Job_QC_Photos': [
-    'qc_id', 'job_id', 'taken_by_line_user_id',
-    'photo_url', 'stage', 'note', 'taken_at',
+  // 11 stages per job (auto-create ตอน createJob)
+  'Production_Stages': [
+    'stage_id', 'job_id', 'stage_code', 'stage_order',
+    'status',  // pending | in_progress | completed
+    'started_at', 'completed_at',
+    'photo_count', 'note',
+  ],
+  // รูปถ่ายต่อ stage (ทุก stage ต้อง ≥ 4 รูป)
+  'Stage_Photos': [
+    'photo_id', 'job_id', 'stage_code',
+    'taken_by_line_user_id', 'photo_url',
+    'note', 'taken_at',
   ],
   'Job_Notes': [
     'note_id', 'job_id', 'type',
