@@ -39,13 +39,12 @@ function buildConfigObject_() {
     'LINE_CHANNEL_SECRET',
     'LIFF_ID_MYID',
     'LIFF_ID_PAIR_STAFF',
-    'LIFF_ID_PAIR_VENDOR',
     'LIFF_ID_MY_JOBS',
     'LIFF_ID_JOB_DETAIL',
     'LIFF_ID_CREATE_JOB',
     'LIFF_ID_FINALIZE',
     'LIFF_ID_OWNER_ADMIN',
-    'LIFF_ID_VENDOR_JOBS',
+    'LIFF_ID_OEM_TRACKING',
     'BRAND_NAME',
   ];
   propKeys.forEach(k => {

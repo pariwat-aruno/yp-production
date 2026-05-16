@@ -128,13 +128,6 @@ function redeemPairingCode(payload) {
 
     const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
 
-    // ตรวจสอบว่าไม่ได้ pair อยู่ในเส้นทาง vendor
-    const vendorMap = ss.getSheetByName('Vendor_User_Map').getDataRange().getValues();
-    const vendorDup = vendorMap.slice(1).find(r => r[0] === lineUserId && r[3] === true);
-    if (vendorDup) {
-      return { ok: false, error: 'already_paired_as_vendor' };
-    }
-
     const existing = getPairedInfo_(lineUserId);
     if (existing.paired) return { ok: false, error: 'already_paired', emp_code: existing.emp_code };
 

@@ -7,7 +7,7 @@
  *   - buildJobReadyForFinalizeCard  : งานพร้อมปิดสมบูรณ์ → PM/Owner
  *   - buildAlertLowYieldCard        : yield ต่ำ → Owner
  *   - buildAlertStaleJobCard        : job ค้าง → Owner
- *   - buildAlertSlowOEMCard         : OEM ผลิตช้า → Owner
+ *   - buildAlertUpcomingDueCard     : OEM ใกล้กำหนดส่ง → Owner
  *   - buildDailySummaryCard         : สรุปรายวัน → Owner
  *   - buildWeeklySummaryCard        : สรุปรายสัปดาห์ → Owner
  *
@@ -228,32 +228,39 @@ function buildAlertStaleJobCard(items) {
   };
 }
 
-function buildAlertSlowOEMCard(items) {
-  const rows = items.slice(0, 10).map(it => ({
-    type: 'box', layout: 'vertical', spacing: 'xs', margin: 'md',
-    contents: [
-      { type: 'text', text: it.job_id, size: 'sm', weight: 'bold', color: FC_TEXT },
-      {
-        type: 'box', layout: 'baseline',
-        contents: [
-          { type: 'text', text: it.vendor_name, size: 'xs', color: FC_MUTED, flex: 5 },
-          { type: 'text', text: `ค้าง ${it.days_ago} วัน`, size: 'xs', color: FC_WARN, weight: 'bold', flex: 4, align: 'end' },
-        ],
-      },
-      { type: 'separator', margin: 'sm', color: '#eeeeee' },
-    ],
-  }));
+function buildAlertUpcomingDueCard(items) {
+  const rows = items.slice(0, 10).map(it => {
+    const overdue = it.days_left < 0;
+    const dueLabel = overdue
+      ? `เกิน ${Math.abs(it.days_left)} วัน`
+      : (it.days_left === 0 ? 'ครบกำหนดวันนี้' : `อีก ${it.days_left} วัน`);
+    return {
+      type: 'box', layout: 'vertical', spacing: 'xs', margin: 'md',
+      contents: [
+        { type: 'text', text: it.job_id, size: 'sm', weight: 'bold', color: FC_TEXT },
+        {
+          type: 'box', layout: 'baseline',
+          contents: [
+            { type: 'text', text: it.vendor_name, size: 'xs', color: FC_MUTED, flex: 5 },
+            { type: 'text', text: dueLabel, size: 'xs', color: overdue ? FC_WARN : FC_PRIMARY, weight: 'bold', flex: 4, align: 'end' },
+          ],
+        },
+        { type: 'text', text: `กำหนดส่ง ${it.due_date}`, size: 'xxs', color: FC_MUTED, margin: 'xs' },
+        { type: 'separator', margin: 'sm', color: '#eeeeee' },
+      ],
+    };
+  });
 
   return {
     type: 'bubble',
     size: 'mega',
-    header: fcHeader_(`⚠️ OEM ค้าง (${items.length})`),
+    header: fcHeader_(`⚠️ OEM ใกล้กำหนดส่ง (${items.length})`),
     body: {
       type: 'box', layout: 'vertical', paddingAll: '16px',
       contents: [
         {
           type: 'text',
-          text: 'OEM ผลิตช้าหรือไม่อัปเดต status',
+          text: 'OEM job ที่ครบกำหนดส่งภายใน 3 วัน',
           size: 'xs', color: FC_MUTED, wrap: true,
         },
         ...rows,

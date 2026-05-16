@@ -93,18 +93,13 @@ function addVendor(payload) {
 function listVendors(payload) {
   try {
     const lineUserId = payload && payload.lineUserId;
-    if (!isOwner(lineUserId) && !isPM(lineUserId)) return { ok: false, error: 'not_authorized' };
+    // ทุก paired user ดูได้ (PM/Owner/Staff ต้องเลือก vendor เวลาสร้าง OEM job)
+    if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
 
     const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
     const data = ss.getSheetByName('OEM_Vendors').getDataRange().getValues();
-    const userMap = ss.getSheetByName('Vendor_User_Map').getDataRange().getValues();
 
-    const pairedSet = {};
-    userMap.slice(1).forEach(r => {
-      if (r[3] === true) pairedSet[r[1]] = true;
-    });
-
-    const includeInactive = payload && payload.include_inactive;
+    const includeInactive = payload && payload.include_inactive && isOwner(lineUserId);
     const vendors = data.slice(1)
       .filter(r => includeInactive || r[5] === true)
       .map(r => ({
@@ -114,7 +109,6 @@ function listVendors(payload) {
         phone: r[3],
         note: r[4],
         is_active: r[5],
-        is_paired: !!pairedSet[r[0]],
         created_at: r[6],
       }));
 

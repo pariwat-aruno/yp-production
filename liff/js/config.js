@@ -10,16 +10,15 @@ export const CONFIG = {
   // === Apps Script Web App URL ===
   API_URL: 'https://script.google.com/macros/s/AKfycby8l-yIAJuPFTpib38cSH-oNoWYBJBQWlF3XMJywAouk3at-SeP1BR9ba4vm1CJhVUk/exec',
 
-  // === LIFF App IDs (9 ตัว) ===
+  // === LIFF App IDs (8 ตัว) — ตัด vendor portal ออก ===
   LIFF_ID_MYID:         '2010105875-pRziYwQe',
   LIFF_ID_PAIR_STAFF:   '2010105875-6ZMcLd9m',
-  LIFF_ID_PAIR_VENDOR:  '2010105875-JNUtv3AT',
   LIFF_ID_MY_JOBS:      '2010105875-2YxJb93z',
   LIFF_ID_JOB_DETAIL:   '2010105875-G7UkNB0w',
   LIFF_ID_CREATE_JOB:   '2010105875-36nQmixM',
   LIFF_ID_FINALIZE:     '2010105875-Do89axus',
   LIFF_ID_OWNER_ADMIN:  '2010105875-XrO6M2Dv',
-  LIFF_ID_VENDOR_JOBS:  '2010105875-nSZaKcAO',
+  LIFF_ID_OEM_TRACKING: '2010105875-nSZaKcAO',  // reuse จาก LIFF "YP - Vendor Job"
 
   // === Brand ===
   BRAND_NAME: 'YP Production',

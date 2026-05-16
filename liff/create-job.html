@@ -36,6 +36,22 @@
         <div class="label">ลูกค้า OEM <span style="color:var(--cherry)">*</span></div>
         <select id="vendor"><option value="">-- เลือกลูกค้า --</option></select>
       </div>
+      <div class="field">
+        <div class="label">กำหนดส่ง (due date)</div>
+        <input type="date" id="due-date" />
+      </div>
+      <div class="field">
+        <div class="label">PO Number</div>
+        <input type="text" id="po-number" placeholder="PO-..." />
+      </div>
+      <div class="field">
+        <div class="label">ผู้ติดต่อ (override จาก vendor master)</div>
+        <input type="text" id="contact-person" placeholder="เว้นว่างถ้าใช้ค่าของ vendor" />
+      </div>
+      <div class="field">
+        <div class="label">เบอร์โทร (override)</div>
+        <input type="tel" id="contact-phone" placeholder="เว้นว่างถ้าใช้ค่าของ vendor" />
+      </div>
     </div>
 
     <div class="field">
@@ -266,6 +282,14 @@
 
       if (vendorType === 'oem') {
         payload.oem_vendor_id = els.vendor.value;
+        const due = document.getElementById('due-date').value;
+        const po = document.getElementById('po-number').value.trim();
+        const cp = document.getElementById('contact-person').value.trim();
+        const ph = document.getElementById('contact-phone').value.trim();
+        if (due) payload.due_date = due;
+        if (po) payload.po_number = po;
+        if (cp) payload.customer_contact_person = cp;
+        if (ph) payload.customer_phone = ph;
       }
 
       try {

@@ -219,6 +219,11 @@ function createOEMJob(payload) {
       payload.assigned_to_emp_code || '',
       '', '', '',
       '', payload.note || '',
+      // OEM tracking fields
+      payload.due_date || '',
+      payload.po_number || '',
+      payload.customer_contact_person || '',
+      payload.customer_phone || '',
     ]);
 
     // insert Job_Materials (batch IDs)
@@ -321,23 +326,98 @@ function listMyJobs(payload) {
   }
 }
 
-function listMyOEMJobs(payload) {
+/**
+ * listOEMJobs — list ทุก OEM job (staff/PM/Owner ดูได้)
+ * join กับ OEM_Vendors เพื่อแสดงชื่อ vendor
+ * filter: status (optional)
+ */
+function listOEMJobs(payload) {
   try {
     const lineUserId = payload && payload.lineUserId;
-    if (!isVendor(lineUserId)) return { ok: false, error: 'not_vendor' };
-
-    const vendorId = getVendorId(lineUserId);
+    if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
 
     const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
     const data = ss.getSheetByName('Job_Orders').getDataRange().getValues();
     const headers = data[0];
 
-    const rows = data.slice(1).filter(r => r[1] === 'oem' && r[2] === vendorId);
+    // join vendor name
+    const vendorData = ss.getSheetByName('OEM_Vendors').getDataRange().getValues();
+    const vendorById = {};
+    vendorData.slice(1).forEach(r => {
+      vendorById[r[0]] = { name: r[1], contact_person: r[2], phone: r[3] };
+    });
+
+    let rows = data.slice(1).filter(r => r[1] === 'oem');
+    if (payload && payload.status) {
+      rows = rows.filter(r => r[10] === payload.status);
+    }
     rows.sort((a, b) => new Date(b[12]) - new Date(a[12]));
 
-    return { ok: true, jobs: rows.map(r => rowToJobObject_(headers, r)) };
+    const jobs = rows.map(r => {
+      const obj = rowToJobObject_(headers, r);
+      const v = vendorById[obj.oem_vendor_id];
+      if (v) {
+        obj.vendor_name = v.name;
+        // ถ้า job ไม่ override ใช้ค่า vendor master
+        if (!obj.customer_contact_person) obj.customer_contact_person = v.contact_person;
+        if (!obj.customer_phone) obj.customer_phone = v.phone;
+      }
+      return obj;
+    });
+
+    return { ok: true, jobs };
   } catch (e) {
-    logError('listMyOEMJobs', e.message, payload);
+    logError('listOEMJobs', e.message, payload);
+    return { ok: false, error: e.message };
+  }
+}
+
+/**
+ * updateOEMJobMeta — PM/Owner แก้ field ของ OEM job:
+ *   due_date, po_number, customer_contact_person, customer_phone, note
+ * payload: { lineUserId, job_id, due_date?, po_number?, customer_contact_person?, customer_phone?, note? }
+ */
+function updateOEMJobMeta(payload) {
+  try {
+    const lineUserId = payload && payload.lineUserId;
+    if (!isPM(lineUserId)) return { ok: false, error: 'not_pm' };
+
+    const jobId = payload && payload.job_id;
+    if (!jobId) return { ok: false, error: 'missing_job_id' };
+
+    const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+    const ref = findJobRow_(ss, jobId);
+    if (!ref) return { ok: false, error: 'job_not_found' };
+
+    const sh = ss.getSheetByName('Job_Orders');
+    const headers = sh.getDataRange().getValues()[0];
+    const job = rowToJobObject_(headers, ref.row);
+
+    if (job.vendor_type !== 'oem') return { ok: false, error: 'not_oem_job' };
+    if (['finalized', 'cancelled'].indexOf(job.status) >= 0) {
+      return { ok: false, error: 'job_closed', current: job.status };
+    }
+
+    const updatable = ['due_date', 'po_number', 'customer_contact_person', 'customer_phone', 'note'];
+    const changed = {};
+    updatable.forEach(field => {
+      if (payload[field] !== undefined) {
+        const col = headers.indexOf(field) + 1;
+        if (col > 0) {
+          sh.getRange(ref.idx, col).setValue(payload[field]);
+          changed[field] = payload[field];
+        }
+      }
+    });
+
+    if (Object.keys(changed).length === 0) {
+      return { ok: false, error: 'no_fields_to_update' };
+    }
+
+    logInfo('updateOEMJobMeta', `${jobId} fields=${Object.keys(changed).join(',')}`);
+    return { ok: true, job_id: jobId, changed };
+  } catch (e) {
+    logError('updateOEMJobMeta', e.message, payload);
     return { ok: false, error: e.message };
   }
 }
@@ -364,13 +444,8 @@ function getJobDetail(payload) {
     const job = rowToJobObject_(headers, ref.row);
 
     // permission check
-    // Owner ที่ไม่ได้ pair (config-only) → allow
     if (isOwner(lineUserId)) {
-      // pass
-    } else if (isVendor(lineUserId)) {
-      if (job.vendor_type !== 'oem' || job.oem_vendor_id !== getVendorId(lineUserId)) {
-        return { ok: false, error: 'forbidden' };
-      }
+      // Owner ดูได้หมด
     } else {
       if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
       // staff ดูได้แค่ที่ assign ตัวเอง (เว้น PM ดูได้หมด)

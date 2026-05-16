@@ -39,7 +39,7 @@ SECTIONS = [
     ('งานของฉัน',  '#c8102e', 'LIFF_ID_MY_JOBS'),
     ('สร้างงาน',   '#c8102e', 'LIFF_ID_CREATE_JOB'),
     ('ปิดสมบูรณ์', '#c8102e', 'LIFF_ID_FINALIZE'),
-    ('ลูกค้า OEM', '#c8102e', 'LIFF_ID_VENDOR_JOBS'),
+    ('OEM Tracking', '#c8102e', 'LIFF_ID_OEM_TRACKING'),
     ('ADMIN',      '#374151', 'LIFF_ID_OWNER_ADMIN'),
 ]
 

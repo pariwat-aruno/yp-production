@@ -30,17 +30,10 @@ const SHEET_HEADERS = {
     'status', 'redeemed_at', 'redeemed_by_line_user_id', 'failed_attempts',
   ],
 
-  // === OEM vendor pairing (parallel track) ===
+  // === OEM Vendors (master data — ไม่มี pair flow แล้ว) ===
   'OEM_Vendors': [
     'vendor_id', 'name', 'contact_person', 'phone',
     'note', 'is_active', 'created_at', 'created_by',
-  ],
-  'Vendor_User_Map': [
-    'line_user_id', 'vendor_id', 'paired_at', 'is_active',
-  ],
-  'Vendor_Pairing_Codes': [
-    'code', 'vendor_id', 'created_at', 'expires_at',
-    'status', 'redeemed_at', 'redeemed_by_line_user_id', 'failed_attempts',
   ],
 
   // === Job Orders (core entities) ===
@@ -54,6 +47,11 @@ const SHEET_HEADERS = {
     'assigned_to_emp_code',
     'started_at', 'completed_at', 'finalized_at',
     'cost_total', 'note',
+    // OEM tracking fields (PM แก้ได้)
+    'due_date',                // 'yyyy-MM-dd' กำหนดส่งให้ลูกค้า
+    'po_number',               // หมายเลข PO ของลูกค้า
+    'customer_contact_person', // override ของ OEM_Vendors.contact_person
+    'customer_phone',          // override ของ OEM_Vendors.phone
   ],
   'Job_Materials': [
     'job_material_id', 'job_id', 'material_id',
@@ -70,13 +68,6 @@ const SHEET_HEADERS = {
     'reported_by_line_user_id', 'note',
     'status', 'decided_by_line_user_id', 'decided_at',
     'created_at',
-  ],
-
-  // === OEM customer interaction ===
-  'OEM_Status_Updates': [
-    'update_id', 'job_id', 'vendor_id',
-    'status', 'note', 'receipt_url',
-    'updated_by_line_user_id', 'created_at',
   ],
 
   // === Approval / audit / logs / config ===
@@ -115,13 +106,12 @@ const NON_SECRET_PROPS = [
   'STOCK_API_URL',           // เขียน Stock App ผ่าน HTTP
   'LIFF_ID_MYID',
   'LIFF_ID_PAIR_STAFF',
-  'LIFF_ID_PAIR_VENDOR',
   'LIFF_ID_MY_JOBS',
   'LIFF_ID_JOB_DETAIL',
   'LIFF_ID_CREATE_JOB',
   'LIFF_ID_FINALIZE',
   'LIFF_ID_OWNER_ADMIN',
-  'LIFF_ID_VENDOR_JOBS',
+  'LIFF_ID_OEM_TRACKING',  // reuse จาก VENDOR_JOBS LIFF (เปลี่ยน endpoint URL ใน LINE Console)
   'BRAND_NAME',
 ];
 
@@ -411,15 +401,15 @@ function setupLiffIds() {
   PropertiesService.getScriptProperties().setProperties({
     'LIFF_ID_MYID':         '2010105875-pRziYwQe',
     'LIFF_ID_PAIR_STAFF':   '2010105875-6ZMcLd9m',
-    'LIFF_ID_PAIR_VENDOR':  '2010105875-JNUtv3AT',
     'LIFF_ID_MY_JOBS':      '2010105875-2YxJb93z',
     'LIFF_ID_JOB_DETAIL':   '2010105875-G7UkNB0w',
     'LIFF_ID_CREATE_JOB':   '2010105875-36nQmixM',
     'LIFF_ID_FINALIZE':     '2010105875-Do89axus',
     'LIFF_ID_OWNER_ADMIN':  '2010105875-XrO6M2Dv',
-    'LIFF_ID_VENDOR_JOBS':  '2010105875-nSZaKcAO',
+    // LIFF_ID_OEM_TRACKING reuse จาก LIFF "YP - Vendor Job" (เปลี่ยน endpoint URL ใน LINE Console)
+    'LIFF_ID_OEM_TRACKING': '2010105875-nSZaKcAO',
   });
-  return 'setupLiffIds สำเร็จ — 9 LIFF_IDs set';
+  return 'setupLiffIds สำเร็จ — 8 LIFF_IDs set';
 }
 
 /**
@@ -442,6 +432,227 @@ function setupCredentialsTemplate() {
     'Keys: STOCK_SHEET_ID, STOCK_API_URL, STOCK_API_KEY,\n' +
     '      LINE_CHANNEL_ACCESS_TOKEN, LINE_CHANNEL_SECRET'
   );
+}
+
+/**
+ * Seed sample data ทุกเมนู (10 แถวต่อ Sheet) — สำหรับ test UI
+ * idempotent: skip ถ้า rowCount > 5 อยู่แล้ว (กัน duplicate ตอนรันซ้ำ)
+ *
+ * Sheets ที่จะ seed:
+ *   - Employees: 9 (mix owner/pm/staff) — owner EMP-0001 มีจาก bootstrap แล้ว
+ *   - OEM_Vendors: 10
+ *   - Job_Orders: 10 (mix in-house/oem + statuses)
+ *   - Job_Materials: ~30
+ *   - Job_QC_Photos: ~12
+ *   - Job_Notes: 5
+ *   - Pending_Changes: 5 (OEM approval + reissue)
+ *   - OEM_Status_Updates: 8
+ *
+ * Note: เป็น mock data — ไม่ reserve Stock จริง (เน้น UI test)
+ */
+function seedSampleData() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+  const out = [];
+
+  const now = new Date();
+  const isoNow = formatISOBangkok(now);
+  const fmt = (offsetDays) => formatISOBangkok(new Date(now.getTime() + offsetDays * 86400 * 1000));
+
+  // ---- 1. Employees (9 เพิ่มจาก EMP-0001) ----
+  const empSheet = ss.getSheetByName('Employees');
+  if (empSheet.getLastRow() <= 2) {
+    const employees = [
+      ['EMP-0002', 'สมชาย ปั้นจู',   'pm',    true, isoNow, 'seed'],
+      ['EMP-0003', 'อรุณ สีตัน',    'pm',    true, isoNow, 'seed'],
+      ['EMP-0004', 'มาลี ทองดี',    'staff', true, isoNow, 'seed'],
+      ['EMP-0005', 'วิภา ใจดี',     'staff', true, isoNow, 'seed'],
+      ['EMP-0006', 'นัท สุขสันต์',   'staff', true, isoNow, 'seed'],
+      ['EMP-0007', 'ก้อง เจริญ',    'staff', true, isoNow, 'seed'],
+      ['EMP-0008', 'แอ๋ม เกษม',    'staff', true, isoNow, 'seed'],
+      ['EMP-0009', 'ปอ ผ่องใส',    'staff', true, isoNow, 'seed'],
+      ['EMP-0010', 'ใหม่ สดใส',    'staff', false, isoNow, 'seed'],  // inactive
+    ];
+    empSheet.getRange(empSheet.getLastRow() + 1, 1, employees.length, 6).setValues(employees);
+    out.push(`Employees: +${employees.length}`);
+  } else {
+    out.push(`Employees: skip (มีอยู่ ${empSheet.getLastRow() - 1} rows)`);
+  }
+
+  // ---- 2. OEM_Vendors (10) ----
+  const venSheet = ss.getSheetByName('OEM_Vendors');
+  if (venSheet.getLastRow() <= 1) {
+    const vendors = [
+      ['VEN-0001', 'บริษัท สวยใส จำกัด',     'คุณนิด',    '081-234-5678', 'ลูกค้าเก่า OEM 3 ปี',   true, isoNow, 'seed'],
+      ['VEN-0002', 'แบรนด์ Glow Up',         'คุณแอน',    '082-345-6789', 'เครื่องสำอาง premium',  true, isoNow, 'seed'],
+      ['VEN-0003', 'Eternal Beauty Co.',      'Mr. James',  '083-456-7890', 'lipstick + foundation', true, isoNow, 'seed'],
+      ['VEN-0004', 'หจก. ผิวสวย',            'คุณพร',     '084-567-8901', 'serum + cream',         true, isoNow, 'seed'],
+      ['VEN-0005', 'Sunset Cosmetics',        'คุณเก๋',    '085-678-9012', 'sunscreen + bb cream',  true, isoNow, 'seed'],
+      ['VEN-0006', 'บริษัท โมโม่ บิวตี้',     'คุณเมย์',   '086-789-0123', 'mask + toner',          true, isoNow, 'seed'],
+      ['VEN-0007', 'Pure Skin Brand',         'Ms. Lily',  '087-890-1234', 'organic line',          true, isoNow, 'seed'],
+      ['VEN-0008', 'หจก. หอมหวล',            'คุณตาล',    '088-901-2345', 'perfume + body mist',   true, isoNow, 'seed'],
+      ['VEN-0009', 'Modern Lab Skincare',     'คุณบอย',    '089-012-3456', 'startup brand',         true, isoNow, 'seed'],
+      ['VEN-0010', 'Old Customer (inactive)', 'คุณเก่า',   '080-111-2222', 'ยกเลิกแล้ว',            false, isoNow, 'seed'],
+    ];
+    venSheet.getRange(venSheet.getLastRow() + 1, 1, vendors.length, 8).setValues(vendors);
+    out.push(`OEM_Vendors: +${vendors.length}`);
+  } else {
+    out.push(`OEM_Vendors: skip`);
+  }
+
+  // ---- 3. Job_Orders (10) ----
+  const jobSheet = ss.getSheetByName('Job_Orders');
+  if (jobSheet.getLastRow() <= 1) {
+    // ดึง owner user_id เพื่อใส่ created_by
+    const userMap = ss.getSheetByName('User_Map').getDataRange().getValues();
+    const ownerRow = userMap.slice(1).find(r => r[1] === 'EMP-0001' && r[3] === true);
+    const ownerUid = ownerRow ? ownerRow[0] : 'U_owner';
+
+    // ใช้ฟังก์ชันคำนวณ due_date offset วันจาก now
+    const fmtDateOnly = (offsetDays) => Utilities.formatDate(
+      new Date(now.getTime() + offsetDays * 86400 * 1000), 'Asia/Bangkok', 'yyyy-MM-dd'
+    );
+
+    const jobs = [
+      // 21 base + 4 OEM tracking (due_date, po_number, customer_contact, customer_phone) = 25 cols
+      // in-house: due_date/po/contact ว่าง
+      ['JOB-20260516-0001', 'in_house', '',          'MAT-FIN-001', 'REC-001', 100, 98,  98.0,  'kg', 'manual', 'finalized',       ownerUid, fmt(-10), ownerUid, fmt(-10), 'EMP-0004', fmt(-9),  fmt(-7),  fmt(-7), 0, 'งานเสร็จ - in-house',    '', '', '', ''],
+      ['JOB-20260516-0002', 'oem',      'VEN-0001', 'MAT-FIN-002', 'REC-002', 50,  45,  90.0,  'kg', 'manual', 'finalized',       ownerUid, fmt(-12), ownerUid, fmt(-12), 'EMP-0005', fmt(-11), fmt(-9),  fmt(-9), 0, 'OEM ลูกค้าสวยใส',        fmtDateOnly(-7),  'PO-2026-0001', 'คุณนิด',  '081-234-5678'],
+      ['JOB-20260516-0003', 'in_house', '',          'MAT-FIN-001', 'REC-001', 200, 198, 99.0,  'kg', 'manual', 'finalized',       ownerUid, fmt(-15), ownerUid, fmt(-15), 'EMP-0006', fmt(-13), fmt(-11), fmt(-11), 0, '',                       '', '', '', ''],
+      ['JOB-20260516-0004', 'oem',      'VEN-0002', 'MAT-FIN-003', 'REC-003', 80,  '',  '',    'L',  'manual', 'in_progress',    ownerUid, fmt(-3),  ownerUid, fmt(-3),  'EMP-0007', fmt(-2),  '',       '',       0, 'OEM Glow Up',           fmtDateOnly(2),   'PO-GLOW-002',  'คุณแอน',  '082-345-6789'],
+      ['JOB-20260516-0005', 'in_house', '',          'MAT-FIN-002', 'REC-002', 60,  '',  '',    'kg', 'manual', 'in_progress',    ownerUid, fmt(-2),  ownerUid, fmt(-2),  'EMP-0004', fmt(-1),  '',       '',       0, '',                       '', '', '', ''],
+      ['JOB-20260516-0006', 'in_house', '',          'MAT-FIN-004', 'REC-004', 30,  '',  '',    'kg', 'manual', 'completed',      ownerUid, fmt(-4),  ownerUid, fmt(-4),  'EMP-0005', fmt(-3),  fmt(-1), '',       0, 'รอ PM finalize',         '', '', '', ''],
+      ['JOB-20260516-0007', 'oem',      'VEN-0003', 'MAT-FIN-005', 'REC-005', 120, '',  '',    'L',  'manual', 'approved',       ownerUid, fmt(-1),  ownerUid, fmt(-1),  'EMP-0006', '',       '',       '',       0, 'OEM Eternal',           fmtDateOnly(7),   'PO-ETERNAL-7', 'Mr. James','083-456-7890'],
+      ['JOB-20260516-0008', 'in_house', '',          'MAT-FIN-001', 'REC-001', 150, '',  '',    'kg', 'manual', 'assigned',       ownerUid, fmt(-1),  ownerUid, fmt(-1),  'EMP-0007', '',       '',       '',       0, 'รอ staff เริ่ม',         '', '', '', ''],
+      ['JOB-20260516-0009', 'oem',      'VEN-0004', 'MAT-FIN-002', 'REC-002', 45,  '',  '',    'kg', 'manual', 'pending_approval', ownerUid, fmt(0),  '',       '',        'EMP-0008', '',       '',       '',       0, 'รอ Owner approve',      fmtDateOnly(14),  'PO-PURE-9',    'คุณพร',   '084-567-8901'],
+      ['JOB-20260516-0010', 'in_house', '',          'MAT-FIN-003', 'REC-003', 20,  '',  '',    'L',  'manual', 'cancelled',      ownerUid, fmt(-5),  ownerUid, fmt(-5),  'EMP-0009', fmt(-4),  '',       '',       0, '[CANCELLED]',           '', '', '', ''],
+    ];
+    jobSheet.getRange(jobSheet.getLastRow() + 1, 1, jobs.length, 25).setValues(jobs);
+    out.push(`Job_Orders: +${jobs.length}`);
+  } else {
+    out.push(`Job_Orders: skip`);
+  }
+
+  // ---- 4. Job_Materials (30 - 3 per job) ----
+  const matSheet = ss.getSheetByName('Job_Materials');
+  if (matSheet.getLastRow() <= 1) {
+    const jobMats = [];
+    const jobIds = ['JOB-20260516-0001','JOB-20260516-0002','JOB-20260516-0003','JOB-20260516-0004','JOB-20260516-0005',
+                    'JOB-20260516-0006','JOB-20260516-0007','JOB-20260516-0008','JOB-20260516-0009','JOB-20260516-0010'];
+    const matIds = ['MAT-0001','MAT-0002','MAT-0003','MAT-0004','MAT-0005','MAT-0006'];
+    const statuses = ['issued','issued','issued','reserved','reserved','reserved','reserved','reserved','reserved','released'];
+    let n = 1;
+    jobIds.forEach((jobId, jobIdx) => {
+      const status = statuses[jobIdx];
+      for (let i = 0; i < 3; i++) {
+        const matId = matIds[(jobIdx + i) % matIds.length];
+        jobMats.push([
+          `JMT-20260516-${String(n).padStart(4, '0')}`,
+          jobId, matId,
+          20 + i * 5, status === 'issued' ? 20 + i * 5 : '',
+          `LOT-SAMPLE-${(i + 1).toString().padStart(2, '0')}`,
+          `RES-20260516-${String(n).padStart(4, '0')}`,
+          status, fmt(-10 + jobIdx),
+        ]);
+        n++;
+      }
+    });
+    matSheet.getRange(matSheet.getLastRow() + 1, 1, jobMats.length, 9).setValues(jobMats);
+    out.push(`Job_Materials: +${jobMats.length}`);
+  } else {
+    out.push(`Job_Materials: skip`);
+  }
+
+  // ---- 5. Job_QC_Photos (12 — บาง job มีรูป) ----
+  const qcSheet = ss.getSheetByName('Job_QC_Photos');
+  if (qcSheet.getLastRow() <= 1) {
+    const userMap2 = ss.getSheetByName('User_Map').getDataRange().getValues();
+    const ownerRow2 = userMap2.slice(1).find(r => r[1] === 'EMP-0001' && r[3] === true);
+    const ownerUid = ownerRow2 ? ownerRow2[0] : 'U_owner';
+    const placeholderImg = 'https://via.placeholder.com/600x400/c8102e/ffffff?text=QC+Sample';
+    const qcs = [
+      ['QC-20260516-0001', 'JOB-20260516-0001', ownerUid, placeholderImg, 'start',  'เริ่มงาน',   fmt(-9)],
+      ['QC-20260516-0002', 'JOB-20260516-0001', ownerUid, placeholderImg, 'middle', 'ครึ่งทาง',   fmt(-8)],
+      ['QC-20260516-0003', 'JOB-20260516-0001', ownerUid, placeholderImg, 'end',    'จบงาน',     fmt(-7)],
+      ['QC-20260516-0004', 'JOB-20260516-0002', ownerUid, placeholderImg, 'start',  '',          fmt(-11)],
+      ['QC-20260516-0005', 'JOB-20260516-0002', ownerUid, placeholderImg, 'end',    '',          fmt(-9)],
+      ['QC-20260516-0006', 'JOB-20260516-0003', ownerUid, placeholderImg, 'start',  '',          fmt(-13)],
+      ['QC-20260516-0007', 'JOB-20260516-0003', ownerUid, placeholderImg, 'middle', '',          fmt(-12)],
+      ['QC-20260516-0008', 'JOB-20260516-0003', ownerUid, placeholderImg, 'end',    '',          fmt(-11)],
+      ['QC-20260516-0009', 'JOB-20260516-0004', ownerUid, placeholderImg, 'start',  '',          fmt(-2)],
+      ['QC-20260516-0010', 'JOB-20260516-0005', ownerUid, placeholderImg, 'middle', '',          fmt(-1)],
+      ['QC-20260516-0011', 'JOB-20260516-0006', ownerUid, placeholderImg, 'start',  '',          fmt(-3)],
+      ['QC-20260516-0012', 'JOB-20260516-0006', ownerUid, placeholderImg, 'end',    'รอ PM',     fmt(-1)],
+    ];
+    qcSheet.getRange(qcSheet.getLastRow() + 1, 1, qcs.length, 7).setValues(qcs);
+    out.push(`Job_QC_Photos: +${qcs.length}`);
+  } else {
+    out.push(`Job_QC_Photos: skip`);
+  }
+
+  // ---- 6. Job_Notes (5) ----
+  const noteSheet = ss.getSheetByName('Job_Notes');
+  if (noteSheet.getLastRow() <= 1) {
+    const userMap3 = ss.getSheetByName('User_Map').getDataRange().getValues();
+    const ownerRow3 = userMap3.slice(1).find(r => r[1] === 'EMP-0001' && r[3] === true);
+    const ownerUid = ownerRow3 ? ownerRow3[0] : 'U_owner';
+    const notes = [
+      ['NOTE-20260516-0001', 'JOB-20260516-0004', 'report_issue', ownerUid, 'เครื่องเร่งไฟ trip ระหว่างผลิต', 'open',     '',       '',       fmt(-2)],
+      ['NOTE-20260516-0002', 'JOB-20260516-0005', 'report_issue', ownerUid, 'สี off-spec เล็กน้อย',          'resolved', ownerUid, fmt(-1),  fmt(-1)],
+      ['NOTE-20260516-0003', 'JOB-20260516-0001', 'general',      ownerUid, 'งานเสร็จดีไม่มีปัญหา',            'open',     '',       '',       fmt(-7)],
+      ['NOTE-20260516-0004', 'JOB-20260516-0010', 'cancel',       ownerUid, 'วัตถุดิบหมดต้อง cancel',         'open',     '',       '',       fmt(-4)],
+      ['NOTE-20260516-0005', 'JOB-20260516-0007', 'general',      ownerUid, 'OEM Eternal รอผลิต พร้อมเริ่ม',  'open',     '',       '',       fmt(-1)],
+    ];
+    noteSheet.getRange(noteSheet.getLastRow() + 1, 1, notes.length, 9).setValues(notes);
+    out.push(`Job_Notes: +${notes.length}`);
+  } else {
+    out.push(`Job_Notes: skip`);
+  }
+
+  // ---- 7. Pending_Changes (5) ----
+  const pendSheet = ss.getSheetByName('Pending_Changes');
+  if (pendSheet.getLastRow() <= 1) {
+    const userMap4 = ss.getSheetByName('User_Map').getDataRange().getValues();
+    const ownerRow4 = userMap4.slice(1).find(r => r[1] === 'EMP-0001' && r[3] === true);
+    const ownerUid = ownerRow4 ? ownerRow4[0] : 'U_owner';
+    const pendings = [
+      ['PND-20260516-0001', 'oem_job',           JSON.stringify({job_id: 'JOB-20260516-0009', vendor_id: 'VEN-0004', qty: 45}),                              ownerUid, fmt(0),  'pending',  '',       '',      ''],
+      ['PND-20260516-0002', 'reissue_material',  JSON.stringify({job_id: 'JOB-20260516-0004', materials: [{material_id:'MAT-0002', lot_id:'LOT-SAMPLE-02', qty:5}]}), ownerUid, fmt(-1), 'pending',  '',       '',      ''],
+      ['PND-20260516-0003', 'oem_job',           JSON.stringify({job_id: 'JOB-20260516-0007', vendor_id: 'VEN-0003', qty: 120}),                             ownerUid, fmt(-1), 'approved', ownerUid, fmt(-1), 'OK'],
+      ['PND-20260516-0004', 'reissue_material',  JSON.stringify({job_id: 'JOB-20260516-0005', materials: [{material_id:'MAT-0003', lot_id:'LOT-SAMPLE-03', qty:2}]}), ownerUid, fmt(-2), 'rejected', ownerUid, fmt(-1), 'ใช้ของเดิมพอ'],
+      ['PND-20260516-0005', 'oem_issue_failed',  JSON.stringify({job_id: 'JOB-20260516-0002', error: 'mock - Stock API timeout', lot_no:'JOB-20260516-0002'}), ownerUid, fmt(-9), 'pending',  '',       '',      ''],
+    ];
+    pendSheet.getRange(pendSheet.getLastRow() + 1, 1, pendings.length, 9).setValues(pendings);
+    out.push(`Pending_Changes: +${pendings.length}`);
+  } else {
+    out.push(`Pending_Changes: skip`);
+  }
+
+  const msg = 'seedSampleData สำเร็จ:\n  ' + out.join('\n  ');
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Reassign บาง jobs ให้ EMP-0001 (พี่ปุ้ย owner) — เพื่อทดสอบ My Jobs LIFF
+ * 3 jobs: assigned + in_progress + completed (status หลากหลาย)
+ */
+function assignSomeJobsToOwner() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+  const sh = ss.getSheetByName('Job_Orders');
+  const data = sh.getDataRange().getValues();
+  const headers = data[0];
+  const idCol = headers.indexOf('job_id') + 1;
+  const assignCol = headers.indexOf('assigned_to_emp_code') + 1;
+
+  const targets = ['JOB-20260516-0008', 'JOB-20260516-0005', 'JOB-20260516-0006'];
+  let updated = 0;
+  for (let i = 1; i < data.length; i++) {
+    if (targets.indexOf(data[i][0]) >= 0) {
+      sh.getRange(i + 1, assignCol).setValue('EMP-0001');
+      updated++;
+    }
+  }
+  return `assignSomeJobsToOwner สำเร็จ — reassign ${updated} jobs ให้ EMP-0001 (My Jobs ของพี่ปุ้ยจะมี ${updated} jobs)`;
 }
 
 /**
@@ -633,7 +844,7 @@ function setupAllTriggers() {
   // ลบ triggers เก่า
   const handlers = [
     'expirePairingCodes',
-    'expireVendorPairingCodes',
+    'expireVendorPairingCodes',  // legacy — ยังลบเผื่อเคยตั้งไว้
     'runDailyAlerts',
     'runDailySummary',
     'runWeeklySummary',
@@ -647,23 +858,20 @@ function setupAllTriggers() {
   // 1. Staff pairing expire — daily 00:00
   ScriptApp.newTrigger('expirePairingCodes').timeBased().everyDays(1).atHour(0).create();
 
-  // 2. Vendor pairing expire — daily 00:00
-  ScriptApp.newTrigger('expireVendorPairingCodes').timeBased().everyDays(1).atHour(0).create();
-
-  // 3. Daily alerts (stale jobs + slow OEM) — 08:00
+  // 2. Daily alerts (stale jobs + due_date approaching) — 08:00
   const alertHour = parseInt(getConfig('alert_hour', '8'), 10);
   ScriptApp.newTrigger('runDailyAlerts').timeBased().everyDays(1).atHour(alertHour).create();
 
-  // 4. Daily summary — 18:00
+  // 3. Daily summary — 18:00
   const summaryHour = parseInt(getConfig('summary_hour', '18'), 10);
   ScriptApp.newTrigger('runDailySummary').timeBased().everyDays(1).atHour(summaryHour).create();
 
-  // 5. Weekly summary — Sunday 18:00
+  // 4. Weekly summary — Sunday 18:00
   ScriptApp.newTrigger('runWeeklySummary')
     .timeBased()
     .onWeekDay(ScriptApp.WeekDay.SUNDAY)
     .atHour(summaryHour)
     .create();
 
-  return `setupAllTriggers สำเร็จ — สร้าง 5 triggers (expire×2, alerts ${alertHour}:00, daily summary ${summaryHour}:00, weekly summary Sunday ${summaryHour}:00)`;
+  return `setupAllTriggers สำเร็จ — สร้าง 4 triggers (expire, alerts ${alertHour}:00, daily summary ${summaryHour}:00, weekly summary Sunday ${summaryHour}:00)`;
 }

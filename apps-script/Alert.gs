@@ -7,9 +7,9 @@
 function runDailyAlerts() {
   try {
     const stale = findStaleJobs_();
-    const slowOEM = findSlowOEMJobs_();
+    const upcomingDue = findUpcomingDueJobs_();
 
-    if (stale.length === 0 && slowOEM.length === 0) {
+    if (stale.length === 0 && upcomingDue.length === 0) {
       logInfo('runDailyAlerts', 'no alerts');
       return { ok: true, sent: false };
     }
@@ -22,17 +22,17 @@ function runDailyAlerts() {
         contents: buildAlertStaleJobCard(stale),
       });
     }
-    if (slowOEM.length > 0) {
+    if (upcomingDue.length > 0) {
       messages.push({
         type: 'flex',
-        altText: `OEM ค้าง ${slowOEM.length} รายการ`,
-        contents: buildAlertSlowOEMCard(slowOEM),
+        altText: `OEM ใกล้กำหนดส่ง ${upcomingDue.length} รายการ`,
+        contents: buildAlertUpcomingDueCard(upcomingDue),
       });
     }
 
     pushToAllOwners(messages);
-    logInfo('runDailyAlerts', `sent stale=${stale.length} slow=${slowOEM.length}`);
-    return { ok: true, sent: true, stale_count: stale.length, slow_oem_count: slowOEM.length };
+    logInfo('runDailyAlerts', `sent stale=${stale.length} due=${upcomingDue.length}`);
+    return { ok: true, sent: true, stale_count: stale.length, upcoming_due_count: upcomingDue.length };
   } catch (e) {
     logError('runDailyAlerts', e.message);
     return { ok: false, error: e.message };
@@ -101,49 +101,53 @@ function findStaleJobs_() {
   return results;
 }
 
-// ========== Internal: find slow OEM ==========
+// ========== Internal: find OEM jobs ใกล้กำหนดส่ง ==========
 
-function findSlowOEMJobs_() {
+/**
+ * หา OEM jobs ที่ due_date <= today + N days และยังไม่ finalized
+ * N = getConfig('alert_due_warning_days', 3)
+ *
+ * Job_Orders columns: 0=job_id 1=vendor_type 2=oem_vendor_id 10=status 21=due_date (header index)
+ */
+function findUpcomingDueJobs_() {
   const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
   const jobsData = ss.getSheetByName('Job_Orders').getDataRange().getValues();
-  const statusData = ss.getSheetByName('OEM_Status_Updates').getDataRange().getValues();
   const vendorData = ss.getSheetByName('OEM_Vendors').getDataRange().getValues();
 
-  const days = parseInt(getConfig('alert_slow_oem_days', '7'), 10);
-  const threshold = new Date(Date.now() - days * 86400 * 1000);
+  const headers = jobsData[0];
+  const dueCol = headers.indexOf('due_date');
+  if (dueCol < 0) return [];
+
+  const warningDays = parseInt(getConfig('alert_due_warning_days', '3'), 10);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const threshold = new Date(today.getTime() + warningDays * 86400 * 1000);
 
   const vendorById = {};
   vendorData.slice(1).forEach(r => { vendorById[r[0]] = r[1]; });
-
-  // last update per job
-  const lastUpdateByJob = {};
-  statusData.slice(1).forEach(r => {
-    const jobId = r[1];
-    const updatedAt = new Date(r[7]);
-    if (!lastUpdateByJob[jobId] || updatedAt > lastUpdateByJob[jobId]) {
-      lastUpdateByJob[jobId] = updatedAt;
-    }
-  });
 
   const results = [];
   for (let i = 1; i < jobsData.length; i++) {
     const r = jobsData[i];
     if (r[1] !== 'oem') continue;
-    const status = r[10];
-    if (['assigned', 'in_progress'].indexOf(status) === -1) continue;
+    if (['finalized', 'cancelled'].indexOf(r[10]) >= 0) continue;
+    const due = r[dueCol];
+    if (!due) continue;
+    const dueDate = due instanceof Date ? due : new Date(due);
+    if (dueDate > threshold) continue;
 
-    const lastUpdate = lastUpdateByJob[r[0]] || new Date(r[12]);
-    if (lastUpdate > threshold) continue;
-
-    const daysAgo = Math.floor((Date.now() - lastUpdate.getTime()) / 86400000);
+    const daysLeft = Math.floor((dueDate.getTime() - today.getTime()) / 86400000);
     results.push({
       job_id: r[0],
       vendor_id: r[2],
       vendor_name: vendorById[r[2]] || r[2],
-      days_ago: daysAgo,
+      due_date: due instanceof Date ? Utilities.formatDate(due, 'Asia/Bangkok', 'yyyy-MM-dd') : due,
+      days_left: daysLeft,  // negative = overdue
+      status: r[10],
     });
   }
 
+  results.sort((a, b) => a.days_left - b.days_left);
   return results;
 }
 

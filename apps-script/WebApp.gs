@@ -63,10 +63,6 @@ function dispatchAction_(action, payload) {
     case 'getMe':                  return getMe(payload);
     case 'redeemPairing':          return redeemPairingCode(payload);
 
-    // === Pairing (vendor) ===
-    case 'getVendorMe':            return getVendorMe(payload);
-    case 'redeemVendorPairing':    return redeemVendorPairingCode(payload);
-
     // === Job (Staff) ===
     case 'listMyJobs':             return listMyJobs(payload);
     case 'getJobDetail':           return getJobDetail(payload);
@@ -82,6 +78,7 @@ function dispatchAction_(action, payload) {
     case 'cancelJob':              return cancelJob(payload);
     case 'listJobs':               return listJobs(payload);
     case 'requestReissue':         return requestReissue(payload);
+    case 'updateOEMJobMeta':       return updateOEMJobMeta(payload);
 
     // === Job (Owner) ===
     case 'approveOEMJob':          return approveOEMJob(payload);
@@ -96,15 +93,13 @@ function dispatchAction_(action, payload) {
     case 'listEmployees':          return listEmployees(payload);
     case 'issuePairingCode':       return issuePairingCode(payload);
 
-    // === Vendor admin (Owner) ===
+    // === Vendor master (Owner) — ไม่มี pair flow แล้ว ===
     case 'listVendors':            return listVendors(payload);
     case 'addVendor':              return addVendor(payload);
-    case 'issueVendorPairingCode': return issueVendorPairingCode(payload);
     case 'softDeleteVendor':       return softDeleteVendor(payload);
 
-    // === OEM (Vendor) ===
-    case 'listMyOEMJobs':          return listMyOEMJobs(payload);
-    case 'updateOEMStatus':        return updateOEMStatus(payload);
+    // === OEM tracking (all paired users ดูได้, PM แก้ได้) ===
+    case 'listOEMJobs':            return listOEMJobs(payload);
 
     // === Cross-app reads ===
     case 'getRecipeFromRD':        return getRecipeFromRD(payload && payload.recipe_id);
@@ -128,22 +123,18 @@ function logAuditAction_(action, payload, result) {
     if (!auditSheet) return;
 
     const lineUserId = (payload && payload.lineUserId) || '';
-    let empOrVendor = '';
+    let empCode = '';
     try {
       if (lineUserId) {
         const staffInfo = getPairedInfo_(lineUserId);
-        if (staffInfo.paired) empOrVendor = staffInfo.emp_code;
-        else {
-          const vendorInfo = getVendorPairedInfo_(lineUserId);
-          if (vendorInfo.paired) empOrVendor = vendorInfo.vendor_id;
-        }
+        if (staffInfo.paired) empCode = staffInfo.emp_code;
       }
     } catch (e) {}
 
     auditSheet.appendRow([
       formatISOBangkok(new Date()),
       lineUserId,
-      empOrVendor,
+      empCode,
       action,
       summarizePayload_(payload),
       result && result.ok ? 'ok' : 'error',

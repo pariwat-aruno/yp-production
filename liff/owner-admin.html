@@ -223,28 +223,14 @@
         wrap.innerHTML = list.map(v => {
           const opacity = v.is_active ? '' : 'opacity:0.5;';
           const inactiveTag = v.is_active ? '' : ' <span style="color:var(--cherry);font-size:10px">(ระงับ)</span>';
-          const pairedTag = v.is_paired ? ' <span style="color:#10b981;font-size:10px">✓ paired</span>' : '';
           return `
             <div class="item" style="${opacity}">
-              <div class="item-title">${v.name}${inactiveTag}${pairedTag}</div>
+              <div class="item-title">${v.name}${inactiveTag}</div>
               <div class="item-meta">${v.vendor_id} · ${v.contact_person || '-'} · ${v.phone || '-'}</div>
-              ${v.is_active && !v.is_paired ? `<div class="row-actions"><button class="btn-small danger" data-issue="${v.vendor_id}">สร้างรหัสจับคู่</button></div>` : ''}
               ${v.is_active ? `<div class="row-actions"><button class="btn-small" data-del="${v.vendor_id}">ระงับ</button></div>` : ''}
             </div>
           `;
         }).join('');
-
-        wrap.querySelectorAll('[data-issue]').forEach(btn => {
-          btn.addEventListener('click', async () => {
-            try {
-              const r = await api.post('issueVendorPairingCode', {
-                lineUserId: state.lineUserId, vendor_id: btn.getAttribute('data-issue'),
-              });
-              alert(`รหัสจับคู่: ${r.code}\nหมดอายุใน ${r.expires_in_hours} ชม.\nส่งให้ลูกค้า ${r.vendor_name}`);
-              loadVendorsList();
-            } catch (e) { alert('Error: ' + (e.message || e)); }
-          });
-        });
 
         wrap.querySelectorAll('[data-del]').forEach(btn => {
           btn.addEventListener('click', async () => {
