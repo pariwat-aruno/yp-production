@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>รายละเอียดงาน — YP Production</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    video.cam { width:100%; max-height:320px; background:#000; border-radius:8px; margin-bottom:10px; object-fit:cover; }
+    .mat-row { padding:10px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; font-size:13px; background:white; }
+    .qc-thumbs { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin:10px 0; }
+    .qc-thumb { aspect-ratio:1/1; border-radius:6px; overflow:hidden; position:relative; }
+    .qc-thumb img { width:100%; height:100%; object-fit:cover; }
+    .qc-thumb .stage { position:absolute; top:2px; left:2px; background:rgba(0,0,0,0.6); color:white; font-size:9px; padding:1px 4px; border-radius:3px; }
+    .btn-camera { width:100%; padding:12px; margin-bottom:8px; background:var(--cherry); color:white; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
+    .btn-camera:disabled { background:var(--muted); cursor:not-allowed; }
+    select.stage-sel { width:100%; padding:10px; margin-bottom:8px; border:1px solid var(--border); border-radius:6px; }
+    .section { background:#fafafa; border-radius:8px; padding:12px; margin-bottom:14px; }
+    .section-title { font-weight:600; font-size:14px; margin-bottom:8px; color:var(--cherry); }
+    .info-row { display:flex; justify-content:space-between; padding:4px 0; font-size:13px; }
+    .info-row .label { color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="card" style="max-width:600px">
+    <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
+    <div class="brand">YP PRODUCTION</div>
+    <h1 id="title">งานผลิต</h1>
+
+    <div id="error" class="error" style="display:none"></div>
+    <div id="loading" style="padding:20px;text-align:center;color:var(--muted)">กำลังโหลด...</div>
+
+    <div id="content" style="display:none">
+      <div class="section">
+        <div class="section-title">รายละเอียด</div>
+        <div class="info-row"><span class="label">Job ID:</span> <strong id="job-id"></strong></div>
+        <div class="info-row"><span class="label">สินค้า:</span> <strong id="material-name"></strong></div>
+        <div class="info-row"><span class="label">ปริมาณตามแผน:</span> <strong id="qty-planned"></strong></div>
+        <div class="info-row"><span class="label">สถานะ:</span> <strong id="status"></strong></div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">วัตถุดิบที่ต้องใช้</div>
+        <div id="materials"></div>
+      </div>
+
+      <div id="action-start" style="display:none">
+        <button id="btn-start" class="btn-primary">เริ่มผลิต</button>
+      </div>
+
+      <div id="action-qc" style="display:none">
+        <div class="section">
+          <div class="section-title">รูป QC ระหว่างผลิต</div>
+          <div class="qc-thumbs" id="qc-list"></div>
+
+          <select id="qc-stage" class="stage-sel">
+            <option value="start">เริ่มผลิต</option>
+            <option value="middle" selected>ระหว่างผลิต</option>
+            <option value="end">ก่อนปิดงาน</option>
+            <option value="failed">ผิดปกติ / ล้มเหลว</option>
+          </select>
+
+          <video id="cam" class="cam" autoplay playsinline style="display:none"></video>
+          <button id="btn-cam" class="btn-camera">เปิดกล้องถ่ายรูป QC</button>
+          <button id="btn-capture" class="btn-camera" style="display:none">ถ่ายรูป</button>
+        </div>
+
+        <div class="section">
+          <div class="section-title">ปิดงาน + บันทึกผลผลิต</div>
+          <div class="field">
+            <div class="label">ปริมาณผลิตจริง <span id="qty-unit"></span> <span style="color:var(--cherry)">*</span></div>
+            <input type="number" id="qty-actual" inputmode="decimal" placeholder="0" min="0" step="0.01" />
+          </div>
+          <button id="btn-close" class="btn-primary" disabled>ปิดงาน</button>
+        </div>
+
+        <div class="section">
+          <div class="section-title">รายงาน / Cancel</div>
+          <div class="field">
+            <input type="text" id="report-note" placeholder="รายงานปัญหา (ถ้ามี)" />
+            <button id="btn-report" class="btn-secondary" style="margin-top:6px">ส่งรายงาน</button>
+          </div>
+          <button id="btn-cancel" class="btn-secondary" style="background:#fee2e2;color:#991b1b;border:0;margin-top:10px">Cancel งานนี้</button>
+        </div>
+      </div>
+
+      <button class="btn-secondary" onclick="location.href='https://liff.line.me/' + window.LIFF_MY_JOBS" style="margin-top:14px">← กลับ</button>
+    </div>
+  </div>
+
+  <div class="page-footer">YP Production</div>
+
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script type="module">
+    import { CONFIG } from './js/config.js';
+    import { api } from './js/api.js';
+    import { initAuth, state } from './js/auth.js';
+    import { startCamera, captureFromVideoWithStamp, stopCamera } from './js/camera.js';
+    import { showError, clearError } from './js/utils.js';
+
+    window.LIFF_MY_JOBS = CONFIG.LIFF_ID_MY_JOBS;
+
+    const statusLabel = {
+      pending_approval: 'รออนุมัติ', approved: 'อนุมัติแล้ว', assigned: 'รอเริ่มผลิต',
+      in_progress: 'กำลังผลิต', on_hold: 'พักงาน', completed: 'รอ PM ปิดสมบูรณ์',
+      finalized: 'ปิดสมบูรณ์', cancelled: 'ยกเลิก', rejected: 'ไม่อนุมัติ',
+    };
+
+    let jobId = null;
+    let job = null;
+    let camStream = null;
+    let qcPhotosLocal = [];
+
+    function getJobIdFromUrl() {
+      const params = new URLSearchParams(location.search);
+      // LIFF จะ pad querystring เข้ามาเช่น ?liff.state=%2F%3Fjob%3DJOB-XXX
+      let q = params.get('job');
+      if (!q && params.get('liff.state')) {
+        const inner = new URLSearchParams(params.get('liff.state').replace(/^\/?\?/, ''));
+        q = inner.get('job');
+      }
+      return q;
+    }
+
+    async function load() {
+      const r = await api.post('getJobDetail', { lineUserId: state.lineUserId, job_id: jobId });
+      if (!r.ok) throw new Error(r.error || 'load failed');
+      job = r.job;
+
+      document.getElementById('job-id').textContent = job.job_id;
+      document.getElementById('material-name').textContent = job.finished_material_id;
+      document.getElementById('qty-planned').textContent = `${job.qty_planned} ${job.unit || ''}`;
+      document.getElementById('status').textContent = statusLabel[job.status] || job.status;
+      document.getElementById('qty-unit').textContent = job.unit ? `(${job.unit})` : '';
+      document.getElementById('title').textContent = `Job ${job.job_id}`;
+
+      const matWrap = document.getElementById('materials');
+      matWrap.innerHTML = r.materials.map(m => `
+        <div class="mat-row">
+          <strong>${m.material_id}</strong> · ${m.qty_planned} · Lot: ${m.lot_id} · ${m.status}
+        </div>
+      `).join('');
+
+      // QC photos
+      const qcWrap = document.getElementById('qc-list');
+      qcPhotosLocal = r.qc_photos || [];
+      qcWrap.innerHTML = qcPhotosLocal.map(p =>
+        `<div class="qc-thumb"><span class="stage">${p.stage}</span><img src="${p.photo_url}" alt=""/></div>`
+      ).join('');
+
+      // show actions based on status
+      if (['approved', 'assigned'].indexOf(job.status) >= 0) {
+        document.getElementById('action-start').style.display = 'block';
+      }
+      if (['in_progress'].indexOf(job.status) >= 0) {
+        document.getElementById('action-qc').style.display = 'block';
+      }
+    }
+
+    async function init() {
+      try {
+        await initAuth(CONFIG.LIFF_ID_JOB_DETAIL);
+        const me = await api.post('getMe', { lineUserId: state.lineUserId });
+        if (!me.paired) {
+          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_STAFF}`;
+          return;
+        }
+
+        jobId = getJobIdFromUrl();
+        if (!jobId) {
+          document.getElementById('loading').innerHTML = '<div class="error" style="display:block">ไม่ระบุ Job ID</div>';
+          return;
+        }
+
+        await load();
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('content').style.display = 'block';
+      } catch (err) {
+        document.getElementById('loading').innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+      }
+    }
+
+    document.getElementById('btn-start').addEventListener('click', async () => {
+      if (!confirm('เริ่มผลิตและเบิกสารตามแผน?')) return;
+      try {
+        await api.post('startJob', { lineUserId: state.lineUserId, job_id: jobId });
+        location.reload();
+      } catch (err) { alert('Error: ' + (err.message || err)); }
+    });
+
+    document.getElementById('btn-cam').addEventListener('click', async () => {
+      try {
+        const video = document.getElementById('cam');
+        camStream = await startCamera(video, 'environment');
+        video.style.display = 'block';
+        document.getElementById('btn-cam').style.display = 'none';
+        document.getElementById('btn-capture').style.display = 'block';
+      } catch (e) { alert('เปิดกล้องไม่ได้: ' + e.message); }
+    });
+
+    document.getElementById('btn-capture').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-capture');
+      const video = document.getElementById('cam');
+      // disable button + reset state ในทุก path (กัน spam-tap + camera leak)
+      btn.disabled = true;
+      const origText = btn.textContent;
+      btn.textContent = 'กำลังอัปโหลด...';
+      try {
+        const stage = document.getElementById('qc-stage').value;
+        const dataUrl = captureFromVideoWithStamp(video, `QC ${stage}`);
+
+        const r = await api.post('addQCPhoto', {
+          lineUserId: state.lineUserId,
+          job_id: jobId,
+          stage: stage,
+          image: dataUrl,
+        });
+
+        const qcWrap = document.getElementById('qc-list');
+        const div = document.createElement('div');
+        div.className = 'qc-thumb';
+        div.innerHTML = `<span class="stage">${stage}</span><img src="${r.photo_url}" alt=""/>`;
+        qcWrap.appendChild(div);
+
+        qcPhotosLocal.push({ photo_url: r.photo_url, stage });
+        updateCloseBtn();
+      } catch (err) {
+        alert('Error: ' + (err.message || err));
+      } finally {
+        // always: stop camera + reset UI ไม่ว่า capture/upload จะ fail หรือไม่
+        try { stopCamera(camStream); } catch (_) {}
+        camStream = null;
+        video.style.display = 'none';
+        document.getElementById('btn-cam').style.display = 'block';
+        document.getElementById('btn-cam').textContent = 'เปิดกล้องถ่ายเพิ่ม';
+        btn.style.display = 'none';
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    });
+
+    document.getElementById('qty-actual').addEventListener('input', updateCloseBtn);
+
+    function updateCloseBtn() {
+      const qty = parseFloat(document.getElementById('qty-actual').value);
+      document.getElementById('btn-close').disabled = !(qty > 0 && qcPhotosLocal.length >= 1);
+    }
+
+    document.getElementById('btn-close').addEventListener('click', async () => {
+      const qty = parseFloat(document.getElementById('qty-actual').value);
+      if (!(qty > 0)) return;
+      if (!confirm(`ปิดงาน ${jobId} ผลิตจริง ${qty} ${job.unit || ''} ?`)) return;
+      try {
+        await api.post('closeJob', { lineUserId: state.lineUserId, job_id: jobId, qty_actual: qty });
+        alert('ปิดงานเรียบร้อย รอ PM ปิดสมบูรณ์');
+        location.href = `https://liff.line.me/${CONFIG.LIFF_ID_MY_JOBS}`;
+      } catch (err) {
+        const msg = {
+          'need_qc_photo': 'ต้องมีรูป QC อย่างน้อย 1 ใบ',
+          'invalid_qty_actual': 'จำนวนต้องมากกว่า 0',
+        }[err.code] || ('Error: ' + (err.message || err));
+        alert(msg);
+      }
+    });
+
+    document.getElementById('btn-report').addEventListener('click', async () => {
+      const note = document.getElementById('report-note').value.trim();
+      if (!note) { alert('กรุณาใส่รายงาน'); return; }
+      try {
+        await api.post('reportIssue', { lineUserId: state.lineUserId, job_id: jobId, note });
+        alert('ส่งรายงานให้ PM/Owner แล้ว');
+        document.getElementById('report-note').value = '';
+      } catch (err) { alert('Error: ' + (err.message || err)); }
+    });
+
+    document.getElementById('btn-cancel').addEventListener('click', async () => {
+      if (!confirm('Cancel งานนี้? — สารที่จองจะถูกคืน')) return;
+      try {
+        await api.post('cancelJob', { lineUserId: state.lineUserId, job_id: jobId });
+        alert('Cancel เรียบร้อย');
+        location.href = `https://liff.line.me/${CONFIG.LIFF_ID_MY_JOBS}`;
+      } catch (err) { alert('Error: ' + (err.message || err)); }
+    });
+
+    init();
+  </script>
+</body>
+</html>

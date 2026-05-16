@@ -1,0 +1,14 @@
+{
+  "name": "yp-production-apps-script",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Apps Script backend ของ YP Production",
+  "scripts": {
+    "push": "clasp push --force",
+    "open": "clasp open-script",
+    "logs": "clasp tail-logs"
+  },
+  "devDependencies": {
+    "@google/clasp": "^3.3.0"
+  }
+}

@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>สร้างใบสั่งผลิต — YP Production</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .toggle-group { display:flex; gap:8px; margin-bottom:14px; }
+    .toggle-btn { flex:1; padding:12px; border:2px solid var(--border); background:white; border-radius:8px; cursor:pointer; font-family:inherit; font-size:14px; }
+    .toggle-btn.active { border-color:var(--cherry); background:var(--cherry-tint); color:var(--cherry-dark); font-weight:600; }
+    .mat-block { border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:8px; background:#fafafa; }
+    .mat-name { font-weight:600; margin-bottom:6px; font-size:14px; }
+    .mat-need { color:var(--muted); font-size:12px; margin-bottom:6px; }
+    select { font-size:13px; padding:8px; margin-bottom:0; }
+    .section { background:#fafafa; border-radius:8px; padding:12px; margin-bottom:14px; }
+    .section-title { font-weight:600; font-size:14px; margin-bottom:8px; color:var(--cherry); }
+  </style>
+</head>
+<body>
+  <div class="card" style="max-width:600px">
+    <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
+    <div class="brand">YP PRODUCTION</div>
+    <h1>สร้างใบสั่งผลิต</h1>
+
+    <div id="error" class="error" style="display:none"></div>
+
+    <div class="label">ประเภทงาน</div>
+    <div class="toggle-group">
+      <button type="button" class="toggle-btn active" data-type="in_house">In-house (Vorda)</button>
+      <button type="button" class="toggle-btn" data-type="oem">OEM (จ้างผลิต)</button>
+    </div>
+
+    <div id="vendor-section" style="display:none">
+      <div class="field">
+        <div class="label">ลูกค้า OEM <span style="color:var(--cherry)">*</span></div>
+        <select id="vendor"><option value="">-- เลือกลูกค้า --</option></select>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="label">สินค้าที่ผลิต (finished_bulk) <span style="color:var(--cherry)">*</span></div>
+      <select id="material"><option value="">-- เลือกสินค้า --</option></select>
+    </div>
+
+    <div class="field">
+      <div class="label">Recipe ID (จาก RD App) <span style="color:var(--cherry)">*</span></div>
+      <input type="text" id="recipe-id" placeholder="เช่น RCP-001" />
+      <button id="btn-load-bom" class="btn-secondary" style="margin-top:6px">โหลด BOM จาก RD</button>
+    </div>
+
+    <div class="field">
+      <div class="label">ปริมาณที่จะผลิต <span style="color:var(--cherry)">*</span></div>
+      <input type="number" id="qty" inputmode="decimal" placeholder="0" min="0" step="0.01" />
+    </div>
+
+    <div class="field">
+      <div class="label">หน่วย</div>
+      <input type="text" id="unit" placeholder="kg / l / ชิ้น" />
+    </div>
+
+    <div id="bom-section" style="display:none">
+      <div class="section">
+        <div class="section-title">วัตถุดิบที่ต้องใช้</div>
+        <div id="bom-list"></div>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="label">มอบหมายให้พนักงาน <span style="color:var(--cherry)">*</span></div>
+      <select id="assigned-to"><option value="">-- เลือกพนักงาน --</option></select>
+    </div>
+
+    <div class="field">
+      <div class="label">หมายเหตุ (optional)</div>
+      <input type="text" id="note" />
+    </div>
+
+    <button id="btn-submit" class="btn-primary" disabled>สร้างใบสั่งผลิต</button>
+    <button class="btn-secondary" onclick="liff.closeWindow()">ยกเลิก</button>
+  </div>
+
+  <div class="page-footer">YP Production</div>
+
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script type="module">
+    import { CONFIG } from './js/config.js';
+    import { api } from './js/api.js';
+    import { initAuth, state } from './js/auth.js';
+    import { showError, clearError } from './js/utils.js';
+
+    let vendorType = 'in_house';
+    let recipe = null;          // จาก RD
+    let lotsByMaterial = {};    // จาก Stock
+    let materials = [];
+    let vendors = [];
+    let employees = [];
+
+    const els = {
+      err: document.getElementById('error'),
+      vendorSection: document.getElementById('vendor-section'),
+      vendor: document.getElementById('vendor'),
+      material: document.getElementById('material'),
+      recipeId: document.getElementById('recipe-id'),
+      btnLoadBom: document.getElementById('btn-load-bom'),
+      qty: document.getElementById('qty'),
+      unit: document.getElementById('unit'),
+      bomSection: document.getElementById('bom-section'),
+      bomList: document.getElementById('bom-list'),
+      assignedTo: document.getElementById('assigned-to'),
+      note: document.getElementById('note'),
+      btnSubmit: document.getElementById('btn-submit'),
+    };
+
+    // toggle type
+    document.querySelectorAll('.toggle-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        vendorType = btn.getAttribute('data-type');
+        els.vendorSection.style.display = vendorType === 'oem' ? 'block' : 'none';
+        updateSubmit();
+      });
+    });
+
+    function updateSubmit() {
+      const ok = els.material.value
+        && els.recipeId.value.trim()
+        && parseFloat(els.qty.value) > 0
+        && els.assignedTo.value
+        && recipe
+        && (vendorType === 'in_house' || els.vendor.value);
+      els.btnSubmit.disabled = !ok;
+    }
+
+    [els.material, els.recipeId, els.qty, els.assignedTo, els.vendor].forEach(el => {
+      el.addEventListener('input', updateSubmit);
+      el.addEventListener('change', updateSubmit);
+    });
+
+    async function init() {
+      try {
+        await initAuth(CONFIG.LIFF_ID_CREATE_JOB);
+        const me = await api.post('getMe', { lineUserId: state.lineUserId });
+        if (!me.paired) {
+          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_STAFF}`;
+          return;
+        }
+        if (!me.is_pm) {
+          showError(els.err, 'คุณไม่มีสิทธิ์สร้างใบสั่งผลิต (PM/Owner เท่านั้น)');
+          return;
+        }
+
+        // load finished materials
+        const mr = await api.post('getFinishedMaterials', { lineUserId: state.lineUserId });
+        materials = mr.materials || [];
+        els.material.innerHTML = '<option value="">-- เลือกสินค้า --</option>' +
+          materials.map(m => `<option value="${m.material_id}" data-unit="${m.unit}">${m.name} (${m.unit})</option>`).join('');
+        els.material.addEventListener('change', () => {
+          const opt = els.material.selectedOptions[0];
+          if (opt && opt.dataset.unit) els.unit.value = opt.dataset.unit;
+        });
+
+        // load vendors
+        const vr = await api.post('listVendors', { lineUserId: state.lineUserId });
+        vendors = vr.vendors || [];
+        els.vendor.innerHTML = '<option value="">-- เลือกลูกค้า --</option>' +
+          vendors.map(v => `<option value="${v.vendor_id}">${v.name}</option>`).join('');
+
+        // load employees
+        const er = await api.post('listEmployees', { lineUserId: state.lineUserId });
+        employees = (er.employees || []).filter(e => e.is_active);
+        els.assignedTo.innerHTML = '<option value="">-- เลือกพนักงาน --</option>' +
+          employees.map(e => `<option value="${e.emp_code}">${e.name} (${e.emp_code})</option>`).join('');
+      } catch (err) {
+        showError(els.err, 'Error: ' + (err.message || err));
+      }
+    }
+
+    els.btnLoadBom.addEventListener('click', async () => {
+      const rid = els.recipeId.value.trim();
+      if (!rid) return;
+      clearError(els.err);
+      els.btnLoadBom.disabled = true;
+      els.btnLoadBom.textContent = 'กำลังโหลด...';
+      try {
+        const r = await api.post('getRecipeFromRD', { lineUserId: state.lineUserId, recipe_id: rid });
+        recipe = r.recipe;
+        const materialIds = recipe.materials.map(m => m.material_id);
+
+        const lr = await api.post('getLotsForMaterials', {
+          lineUserId: state.lineUserId,
+          material_ids: materialIds,
+        });
+        lotsByMaterial = lr.lots || {};
+
+        renderBOM();
+        els.bomSection.style.display = 'block';
+      } catch (err) {
+        showError(els.err, 'โหลด BOM ไม่สำเร็จ: ' + (err.message || err));
+      } finally {
+        els.btnLoadBom.disabled = false;
+        els.btnLoadBom.textContent = 'โหลด BOM จาก RD';
+      }
+    });
+
+    function renderBOM() {
+      const qtyMultiplier = parseFloat(els.qty.value) || 1;
+      els.bomList.innerHTML = recipe.materials.map((m, i) => {
+        const need = m.qty_per_unit * qtyMultiplier;
+        const lots = lotsByMaterial[m.material_id] || [];
+        const lotOptions = lots.map((l, idx) =>
+          `<option value="${l.lot_id}" data-qty="${l.qty_available}">
+            ${idx === 0 ? '[FIFO] ' : ''}${l.lot_no} · เหลือ ${l.qty_available} · หมดอายุ ${l.expire_date}
+          </option>`
+        ).join('');
+        return `
+          <div class="mat-block" data-material-id="${m.material_id}" data-qty-need="${need}">
+            <div class="mat-name">${m.material_id}</div>
+            <div class="mat-need">ต้องใช้ ${need.toFixed(2)} ${m.unit}</div>
+            <select class="lot-sel" data-material-id="${m.material_id}">
+              ${lots.length ? lotOptions : '<option value="">-- ไม่มี lot คงเหลือ --</option>'}
+            </select>
+          </div>
+        `;
+      }).join('');
+      updateSubmit();
+    }
+
+    els.qty.addEventListener('input', () => { if (recipe) renderBOM(); });
+
+    els.btnSubmit.addEventListener('click', async () => {
+      els.btnSubmit.disabled = true;
+      els.btnSubmit.textContent = 'กำลังสร้าง...';
+      clearError(els.err);
+
+      const matsPayload = recipe.materials.map(m => {
+        const need = m.qty_per_unit * (parseFloat(els.qty.value) || 1);
+        const lotSel = document.querySelector(`.lot-sel[data-material-id="${m.material_id}"]`);
+        return {
+          material_id: m.material_id,
+          qty_planned: need,
+          lot_id: lotSel ? lotSel.value : '',
+        };
+      });
+
+      const missing = matsPayload.filter(m => !m.lot_id);
+      if (missing.length > 0) {
+        showError(els.err, `ไม่มี lot สำหรับ: ${missing.map(m => m.material_id).join(', ')}`);
+        els.btnSubmit.disabled = false;
+        els.btnSubmit.textContent = 'สร้างใบสั่งผลิต';
+        return;
+      }
+
+      const payload = {
+        lineUserId: state.lineUserId,
+        finished_material_id: els.material.value,
+        material_name: materials.find(m => m.material_id === els.material.value)?.name,
+        recipe_id: els.recipeId.value.trim(),
+        qty_planned: parseFloat(els.qty.value),
+        unit: els.unit.value.trim(),
+        assigned_to_emp_code: els.assignedTo.value,
+        materials: matsPayload,
+        note: els.note.value.trim(),
+      };
+
+      if (vendorType === 'oem') {
+        payload.oem_vendor_id = els.vendor.value;
+      }
+
+      try {
+        const action = vendorType === 'oem' ? 'createOEMJob' : 'createInHouseJob';
+        const r = await api.post(action, payload);
+        if (vendorType === 'oem') {
+          alert(`สร้าง OEM Job สำเร็จ\nJob: ${r.job_id}\nรอ Owner อนุมัติ`);
+        } else {
+          alert(`สร้าง Job สำเร็จ\n${r.job_id}\nมอบหมายให้พนักงานแล้ว`);
+        }
+        if (typeof liff !== 'undefined' && liff.closeWindow) liff.closeWindow();
+        else location.reload();
+      } catch (err) {
+        const msg = {
+          'not_pm': 'คุณไม่มีสิทธิ์',
+          'reserve_failed': 'จองสารไม่สำเร็จ (lot อาจไม่พอ)',
+          'missing_materials': 'ไม่มีรายการสาร',
+        }[err.code] || ('Error: ' + (err.message || err));
+        showError(els.err, msg);
+        els.btnSubmit.disabled = false;
+        els.btnSubmit.textContent = 'สร้างใบสั่งผลิต';
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

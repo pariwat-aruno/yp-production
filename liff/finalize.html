@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>ปิดสมบูรณ์ — YP Production</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .job-card { background:white; border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:8px; }
+    .job-title { font-weight:600; margin-bottom:6px; }
+    .job-meta { font-size:12px; color:var(--muted); margin-bottom:8px; }
+    .yield-good { color:#065f46; font-weight:700; }
+    .yield-warn { color:#d97706; font-weight:700; }
+    .yield-bad { color:#b91c1c; font-weight:700; }
+    .qc-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:4px; margin:8px 0; }
+    .qc-grid img { width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:4px; }
+    .empty { padding:30px; text-align:center; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="card" style="max-width:600px">
+    <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
+    <div class="brand">YP PRODUCTION</div>
+    <h1>ปิดสมบูรณ์</h1>
+    <div class="subtitle">งานที่ Staff ปิดแล้ว รอ PM ตรวจและปิดสมบูรณ์</div>
+
+    <div id="error" class="error" style="display:none"></div>
+    <div id="list"><div class="empty">กำลังโหลด...</div></div>
+  </div>
+
+  <div class="page-footer">YP Production</div>
+
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script type="module">
+    import { CONFIG } from './js/config.js';
+    import { api } from './js/api.js';
+    import { initAuth, state } from './js/auth.js';
+    import { showError } from './js/utils.js';
+
+    async function init() {
+      const wrap = document.getElementById('list');
+      try {
+        await initAuth(CONFIG.LIFF_ID_FINALIZE);
+        const me = await api.post('getMe', { lineUserId: state.lineUserId });
+        if (!me.is_pm) {
+          showError(document.getElementById('error'), 'PM/Owner เท่านั้น');
+          wrap.innerHTML = '';
+          return;
+        }
+
+        const r = await api.post('listJobs', { lineUserId: state.lineUserId, status: 'completed' });
+        const jobs = r.jobs || [];
+
+        if (!jobs.length) {
+          wrap.innerHTML = '<div class="empty">ไม่มีงานที่รอปิดสมบูรณ์</div>';
+          return;
+        }
+
+        wrap.innerHTML = '';
+        for (const j of jobs) {
+          const detail = await api.post('getJobDetail', { lineUserId: state.lineUserId, job_id: j.job_id });
+          const yieldPct = (j.qty_actual / j.qty_planned) * 100;
+          const cls = yieldPct >= 95 ? 'yield-good' : (yieldPct >= 85 ? 'yield-warn' : 'yield-bad');
+          const isOEM = j.vendor_type === 'oem';
+
+          const div = document.createElement('div');
+          div.className = 'job-card';
+          div.innerHTML = `
+            <div class="job-title">
+              ${j.job_id} ${isOEM ? '<span style="background:#fbbf24;color:#78350f;font-size:10px;padding:2px 6px;border-radius:4px">OEM</span>' : ''}
+            </div>
+            <div class="job-meta">${j.finished_material_id} · ตามแผน ${j.qty_planned} ${j.unit || ''}</div>
+            <div style="margin-bottom:8px">
+              ผลิตจริง: <strong>${j.qty_actual} ${j.unit || ''}</strong> · Yield: <span class="${cls}">${yieldPct.toFixed(1)}%</span>
+            </div>
+            <div class="qc-grid">
+              ${(detail.qc_photos || []).slice(0, 6).map(p => `<img src="${p.photo_url}" alt=""/>`).join('')}
+            </div>
+            <button class="btn-primary" data-job="${j.job_id}" data-yield="${yieldPct}">ปิดสมบูรณ์</button>
+          `;
+          wrap.appendChild(div);
+        }
+
+        wrap.querySelectorAll('[data-job]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const jobId = btn.getAttribute('data-job');
+            const yieldPct = parseFloat(btn.getAttribute('data-yield'));
+            let confirmMsg = `ปิดสมบูรณ์ ${jobId}?`;
+            if (yieldPct < 95) {
+              confirmMsg = `⚠️ Yield ต่ำ (${yieldPct.toFixed(1)}%) ยืนยันปิดสมบูรณ์ ${jobId}?`;
+            }
+            if (!confirm(confirmMsg)) return;
+            btn.disabled = true;
+            btn.textContent = 'กำลังปิด...';
+            try {
+              await api.post('finalizeJob', { lineUserId: state.lineUserId, job_id: jobId });
+              alert(`ปิดสมบูรณ์เรียบร้อย\nYield: ${yieldPct.toFixed(1)}%`);
+              location.reload();
+            } catch (err) {
+              alert('Error: ' + (err.message || err));
+              btn.disabled = false;
+              btn.textContent = 'ปิดสมบูรณ์';
+            }
+          });
+        });
+      } catch (err) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

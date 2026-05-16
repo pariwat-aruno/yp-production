@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>งานของฉัน — YP Production</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .job-item { background:white; border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:8px; cursor:pointer; }
+    .job-item-title { font-weight:600; font-size:15px; }
+    .job-item-meta { font-size:12px; color:var(--muted); margin-top:4px; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:600; margin-left:6px; }
+    .badge-assigned { background:#dbeafe; color:#1e40af; }
+    .badge-in_progress { background:#fed7aa; color:#9a3412; }
+    .badge-completed { background:#d1fae5; color:#065f46; }
+    .badge-on_hold { background:#fecaca; color:#991b1b; }
+    .badge-pending_approval { background:#e5e7eb; color:#374151; }
+    .empty { padding:30px; text-align:center; color:var(--muted); }
+    .badge-oem { background:#fbbf24; color:#78350f; }
+  </style>
+</head>
+<body>
+  <div class="card" style="max-width:600px">
+    <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
+    <div class="brand">YP PRODUCTION</div>
+    <h1>งานของฉัน</h1>
+    <div class="subtitle">รายการใบสั่งผลิตที่ assign ให้</div>
+
+    <div id="error" class="error" style="display:none"></div>
+
+    <div id="list"><div class="empty">กำลังโหลด...</div></div>
+  </div>
+
+  <div class="page-footer">YP Production</div>
+
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script type="module">
+    import { CONFIG } from './js/config.js';
+    import { api } from './js/api.js';
+    import { initAuth, state } from './js/auth.js';
+
+    const statusLabel = {
+      pending_approval: 'รออนุมัติ',
+      approved: 'อนุมัติแล้ว',
+      assigned: 'รอเริ่มผลิต',
+      in_progress: 'กำลังผลิต',
+      on_hold: 'พักงาน',
+      completed: 'รอ PM ปิดสมบูรณ์',
+    };
+
+    function formatDate(s) {
+      if (!s) return '-';
+      try {
+        const d = new Date(s);
+        return d.toLocaleDateString('th-TH', { day:'2-digit', month:'2-digit', year:'numeric' });
+      } catch (e) { return String(s); }
+    }
+
+    async function init() {
+      const wrap = document.getElementById('list');
+      try {
+        await initAuth(CONFIG.LIFF_ID_MY_JOBS);
+        const me = await api.post('getMe', { lineUserId: state.lineUserId });
+        if (!me.paired) {
+          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_STAFF}`;
+          return;
+        }
+
+        const r = await api.post('listMyJobs', { lineUserId: state.lineUserId });
+        const jobs = r.jobs || [];
+        if (!jobs.length) {
+          wrap.innerHTML = '<div class="empty">ยังไม่มีงานที่ได้รับมอบหมาย</div>';
+          return;
+        }
+
+        wrap.innerHTML = jobs.map(j => {
+          const badge = `<span class="badge badge-${j.status}">${statusLabel[j.status] || j.status}</span>`;
+          const oemBadge = j.vendor_type === 'oem' ? `<span class="badge badge-oem">OEM</span>` : '';
+          return `
+            <div class="job-item" data-id="${j.job_id}">
+              <div class="job-item-title">${j.finished_material_id} ${badge} ${oemBadge}</div>
+              <div class="job-item-meta">
+                Job ${j.job_id} · ${j.qty_planned} ${j.unit || ''} · สร้าง ${formatDate(j.created_at)}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        wrap.querySelectorAll('.job-item').forEach(el => {
+          el.addEventListener('click', () => {
+            const jobId = el.getAttribute('data-id');
+            location.href = `https://liff.line.me/${CONFIG.LIFF_ID_JOB_DETAIL}?job=${encodeURIComponent(jobId)}`;
+          });
+        });
+      } catch (err) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

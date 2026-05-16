@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Admin — YP Production</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .tabs { display:flex; gap:4px; margin-bottom:14px; overflow-x:auto; padding-bottom:4px; }
+    .tab { flex-shrink:0; padding:8px 12px; font-size:13px; border:1px solid var(--border); border-radius:6px; background:white; color:var(--muted); cursor:pointer; font-weight:500; font-family:inherit; }
+    .tab.active { background:var(--cherry); color:white; border-color:var(--cherry); }
+    .tab-content { display:none; }
+    .tab-content.active { display:block; }
+    .item { background:white; border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:6px; }
+    .item-title { font-weight:600; font-size:14px; }
+    .item-meta { font-size:12px; color:var(--muted); margin-top:2px; }
+    .row-actions { display:flex; gap:6px; margin-top:8px; }
+    .btn-small { padding:6px 12px; font-size:12px; border-radius:4px; border:1px solid var(--border); background:white; cursor:pointer; font-family:inherit; }
+    .btn-small.danger { background:var(--cherry); color:white; border-color:var(--cherry); }
+    .btn-small.success { background:#10b981; color:white; border-color:#10b981; }
+    .empty { padding:30px; text-align:center; color:var(--muted); font-size:13px; }
+    .field-inline { display:flex; gap:8px; align-items:flex-end; margin-bottom:14px; }
+    .field-inline > div { flex:1; margin-bottom:0; }
+    .field-inline input, .field-inline select { margin-bottom:0; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:14px; }
+    .kpi { background:white; border:1px solid var(--border); border-radius:8px; padding:12px; text-align:center; }
+    .kpi-value { font-size:24px; font-weight:700; color:var(--cherry); }
+    .kpi-label { font-size:11px; color:var(--muted); text-transform:uppercase; margin-top:2px; }
+  </style>
+</head>
+<body>
+  <div class="card" style="max-width:800px">
+    <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
+    <div class="brand">YP PRODUCTION</div>
+    <h1>Admin Panel</h1>
+
+    <div id="error" class="error" style="display:none"></div>
+    <div id="loading" style="text-align:center;padding:30px;color:var(--muted)">กำลังโหลด...</div>
+
+    <div id="content" style="display:none">
+      <div class="subtitle" id="welcome"></div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="dashboard">Dashboard</button>
+        <button class="tab" data-tab="approvals">Approvals</button>
+        <button class="tab" data-tab="vendors">OEM Vendors</button>
+        <button class="tab" data-tab="employees">พนักงาน</button>
+        <button class="tab" data-tab="jobs">All Jobs</button>
+      </div>
+
+      <div class="tab-content active" id="tab-dashboard"><div class="empty">โหลด...</div></div>
+      <div class="tab-content" id="tab-approvals"><div class="empty">โหลด...</div></div>
+      <div class="tab-content" id="tab-vendors"><div class="empty">โหลด...</div></div>
+      <div class="tab-content" id="tab-employees"><div class="empty">โหลด...</div></div>
+      <div class="tab-content" id="tab-jobs"><div class="empty">โหลด...</div></div>
+    </div>
+  </div>
+
+  <div class="page-footer">YP Production</div>
+
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script type="module">
+    import { CONFIG } from './js/config.js';
+    import { api } from './js/api.js';
+    import { initAuth, state } from './js/auth.js';
+    import { showError } from './js/utils.js';
+
+    function fmt(s) {
+      if (!s) return '-';
+      try { const d = new Date(s); return d.toLocaleString('th-TH', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }); }
+      catch (e) { return String(s); }
+    }
+
+    async function init() {
+      try {
+        await initAuth(CONFIG.LIFF_ID_OWNER_ADMIN);
+        const me = await api.post('getMe', { lineUserId: state.lineUserId });
+        if (!me.paired || !me.is_owner) {
+          document.getElementById('loading').style.display = 'none';
+          showError(document.getElementById('error'), 'เฉพาะเจ้าของ');
+          return;
+        }
+        document.getElementById('welcome').textContent = `ยินดีต้อนรับ ${me.name}`;
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('content').style.display = 'block';
+
+        // tabs from URL
+        const tab = (new URLSearchParams(location.search)).get('tab') || 'dashboard';
+        switchTab(tab);
+      } catch (err) {
+        document.getElementById('loading').style.display = 'none';
+        showError(document.getElementById('error'), err.message || err);
+      }
+    }
+
+    document.querySelectorAll('.tab').forEach(t => {
+      t.addEventListener('click', () => switchTab(t.getAttribute('data-tab')));
+    });
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
+      document.querySelector(`.tab[data-tab="${name}"]`)?.classList.add('active');
+      document.getElementById(`tab-${name}`)?.classList.add('active');
+      if (name === 'dashboard') loadDashboard();
+      if (name === 'approvals') loadApprovals();
+      if (name === 'vendors') loadVendors();
+      if (name === 'employees') loadEmployees();
+      if (name === 'jobs') loadJobs();
+    }
+
+    async function loadDashboard() {
+      const wrap = document.getElementById('tab-dashboard');
+      wrap.innerHTML = '<div class="empty">โหลด...</div>';
+      try {
+        const r = await api.post('getOwnerDashboard', { lineUserId: state.lineUserId });
+        wrap.innerHTML = `
+          <h2 style="font-size:14px;margin:8px 0">วันนี้</h2>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-value">${r.daily.created}</div><div class="kpi-label">สร้างใหม่</div></div>
+            <div class="kpi"><div class="kpi-value">${r.daily.in_progress}</div><div class="kpi-label">กำลังผลิต</div></div>
+            <div class="kpi"><div class="kpi-value">${r.daily.finalized}</div><div class="kpi-label">ปิดสมบูรณ์</div></div>
+            <div class="kpi"><div class="kpi-value">${r.daily.pending_approval}</div><div class="kpi-label">รออนุมัติ</div></div>
+          </div>
+          <h2 style="font-size:14px;margin:14px 0 8px">7 วันที่ผ่านมา</h2>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-value">${r.weekly.total}</div><div class="kpi-label">Job ทั้งหมด</div></div>
+            <div class="kpi"><div class="kpi-value">${r.weekly.in_house}/${r.weekly.oem}</div><div class="kpi-label">In-house / OEM</div></div>
+            <div class="kpi"><div class="kpi-value">${r.weekly.avg_yield.toFixed(1)}%</div><div class="kpi-label">Yield avg</div></div>
+            <div class="kpi"><div class="kpi-value">${r.weekly.total_qty.toFixed(1)}</div><div class="kpi-label">ผลผลิตรวม</div></div>
+          </div>
+          <h2 style="font-size:14px;margin:14px 0 8px">By Status</h2>
+          <div>${Object.entries(r.by_status).map(([k,v]) => `<div class="item-meta">${k}: <strong>${v}</strong></div>`).join('')}</div>
+        `;
+      } catch (e) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (e.message || e) + '</div>';
+      }
+    }
+
+    async function loadApprovals() {
+      const wrap = document.getElementById('tab-approvals');
+      wrap.innerHTML = '<div class="empty">โหลด...</div>';
+      try {
+        const r = await api.post('listPending', { lineUserId: state.lineUserId });
+        const list = r.pending || [];
+        if (!list.length) { wrap.innerHTML = '<div class="empty">ไม่มีคำขออนุมัติ</div>'; return; }
+        wrap.innerHTML = list.map(p => {
+          const typeLabel = { oem_job: 'OEM Job', reissue_material: 'เบิกซ้ำ' }[p.type] || p.type;
+          return `
+            <div class="item">
+              <div class="item-title">${typeLabel}: ${p.payload.job_id || ''}</div>
+              <div class="item-meta">โดย: ${p.proposer_name} · ${fmt(p.proposed_at)}</div>
+              <div class="item-meta" style="margin-top:6px">${JSON.stringify(p.payload).slice(0, 200)}</div>
+              <div class="row-actions">
+                <button class="btn-small success" data-action="approve" data-id="${p.pending_id}" data-type="${p.type}">อนุมัติ</button>
+                <button class="btn-small danger" data-action="reject" data-id="${p.pending_id}" data-type="${p.type}">ปฏิเสธ</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        wrap.querySelectorAll('[data-action]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const action = btn.getAttribute('data-action');
+            const id = btn.getAttribute('data-id');
+            const type = btn.getAttribute('data-type');
+            const apiAction = type === 'oem_job'
+              ? (action === 'approve' ? 'approveOEMJob' : 'rejectOEMJob')
+              : (action === 'approve' ? 'approveReissue' : 'rejectReissue');
+            const note = action === 'reject' ? (prompt('เหตุผล:') || '') : '';
+            if (action === 'reject' && note === null) return;
+            try {
+              await api.post(apiAction, { lineUserId: state.lineUserId, pending_id: id, decision_note: note });
+              loadApprovals();
+            } catch (e) { alert('Error: ' + (e.message || e)); }
+          });
+        });
+      } catch (e) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (e.message || e) + '</div>';
+      }
+    }
+
+    async function loadVendors() {
+      const wrap = document.getElementById('tab-vendors');
+      wrap.innerHTML = `
+        <h2 style="font-size:14px;margin:8px 0">เพิ่ม OEM Vendor</h2>
+        <div class="field-inline">
+          <div><div class="label">ชื่อบริษัท</div><input type="text" id="v-name"/></div>
+          <div><div class="label">ติดต่อ</div><input type="text" id="v-contact"/></div>
+        </div>
+        <div class="field"><input type="tel" id="v-phone" placeholder="เบอร์โทร"/></div>
+        <button id="btn-add-vendor" class="btn-primary">+ เพิ่ม Vendor</button>
+
+        <h2 style="font-size:14px;margin:20px 0 8px">รายชื่อ OEM Vendors</h2>
+        <div id="vendors-list"><div class="empty">โหลด...</div></div>
+      `;
+
+      document.getElementById('btn-add-vendor').addEventListener('click', async () => {
+        const name = document.getElementById('v-name').value.trim();
+        if (!name) { alert('ใส่ชื่อ'); return; }
+        try {
+          await api.post('addVendor', {
+            lineUserId: state.lineUserId, name,
+            contact_person: document.getElementById('v-contact').value.trim(),
+            phone: document.getElementById('v-phone').value.trim(),
+          });
+          loadVendorsList();
+          document.getElementById('v-name').value = '';
+          document.getElementById('v-contact').value = '';
+          document.getElementById('v-phone').value = '';
+        } catch (e) { alert('Error: ' + (e.message || e)); }
+      });
+
+      loadVendorsList();
+    }
+
+    async function loadVendorsList() {
+      const wrap = document.getElementById('vendors-list');
+      try {
+        const r = await api.post('listVendors', { lineUserId: state.lineUserId, include_inactive: true });
+        const list = r.vendors || [];
+        if (!list.length) { wrap.innerHTML = '<div class="empty">ยังไม่มี vendor</div>'; return; }
+        wrap.innerHTML = list.map(v => {
+          const opacity = v.is_active ? '' : 'opacity:0.5;';
+          const inactiveTag = v.is_active ? '' : ' <span style="color:var(--cherry);font-size:10px">(ระงับ)</span>';
+          const pairedTag = v.is_paired ? ' <span style="color:#10b981;font-size:10px">✓ paired</span>' : '';
+          return `
+            <div class="item" style="${opacity}">
+              <div class="item-title">${v.name}${inactiveTag}${pairedTag}</div>
+              <div class="item-meta">${v.vendor_id} · ${v.contact_person || '-'} · ${v.phone || '-'}</div>
+              ${v.is_active && !v.is_paired ? `<div class="row-actions"><button class="btn-small danger" data-issue="${v.vendor_id}">สร้างรหัสจับคู่</button></div>` : ''}
+              ${v.is_active ? `<div class="row-actions"><button class="btn-small" data-del="${v.vendor_id}">ระงับ</button></div>` : ''}
+            </div>
+          `;
+        }).join('');
+
+        wrap.querySelectorAll('[data-issue]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            try {
+              const r = await api.post('issueVendorPairingCode', {
+                lineUserId: state.lineUserId, vendor_id: btn.getAttribute('data-issue'),
+              });
+              alert(`รหัสจับคู่: ${r.code}\nหมดอายุใน ${r.expires_in_hours} ชม.\nส่งให้ลูกค้า ${r.vendor_name}`);
+              loadVendorsList();
+            } catch (e) { alert('Error: ' + (e.message || e)); }
+          });
+        });
+
+        wrap.querySelectorAll('[data-del]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            if (!confirm('ระงับ vendor นี้?')) return;
+            try {
+              await api.post('softDeleteVendor', { lineUserId: state.lineUserId, vendor_id: btn.getAttribute('data-del') });
+              loadVendorsList();
+            } catch (e) {
+              alert(e.code === 'has_active_jobs' ? 'ยังมี job ที่ active — ปิดก่อน' : 'Error: ' + (e.message || e));
+            }
+          });
+        });
+      } catch (e) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (e.message || e) + '</div>';
+      }
+    }
+
+    async function loadEmployees() {
+      const wrap = document.getElementById('tab-employees');
+      wrap.innerHTML = `
+        <h2 style="font-size:14px;margin:8px 0">เพิ่มพนักงาน</h2>
+        <div class="field-inline">
+          <div><div class="label">ชื่อ</div><input type="text" id="e-name"/></div>
+          <div style="flex:0 0 110px"><div class="label">บทบาท</div>
+            <select id="e-role">
+              <option value="staff">พนักงานผลิต</option>
+              <option value="pm">PM</option>
+              <option value="owner">เจ้าของ</option>
+            </select>
+          </div>
+        </div>
+        <button id="btn-add-emp" class="btn-primary">+ เพิ่มพนักงาน</button>
+
+        <h2 style="font-size:14px;margin:20px 0 8px">รายชื่อพนักงาน</h2>
+        <div id="emp-list"><div class="empty">โหลด...</div></div>
+      `;
+
+      document.getElementById('btn-add-emp').addEventListener('click', async () => {
+        const name = document.getElementById('e-name').value.trim();
+        const role = document.getElementById('e-role').value;
+        if (!name) { alert('ใส่ชื่อ'); return; }
+        try {
+          await api.post('addEmployee', { lineUserId: state.lineUserId, name, role });
+          loadEmpList();
+          document.getElementById('e-name').value = '';
+        } catch (e) { alert('Error: ' + (e.message || e)); }
+      });
+
+      loadEmpList();
+    }
+
+    async function loadEmpList() {
+      const wrap = document.getElementById('emp-list');
+      try {
+        const r = await api.post('listEmployees', { lineUserId: state.lineUserId });
+        const list = r.employees || [];
+        const roleLabel = { owner: 'เจ้าของ', pm: 'PM', staff: 'พนักงาน' };
+        wrap.innerHTML = list.map(e => {
+          const pairedTag = e.is_paired ? ' <span style="color:#10b981;font-size:10px">✓ paired</span>' : '';
+          return `
+            <div class="item">
+              <div class="item-title">${e.name}${pairedTag}</div>
+              <div class="item-meta">${e.emp_code} · ${roleLabel[e.role] || e.role}</div>
+              ${e.is_active && !e.is_paired ? `<div class="row-actions"><button class="btn-small danger" data-issue="${e.emp_code}">สร้างรหัส</button></div>` : ''}
+            </div>
+          `;
+        }).join('');
+
+        wrap.querySelectorAll('[data-issue]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            try {
+              const r = await api.post('issuePairingCode', {
+                lineUserId: state.lineUserId, emp_code: btn.getAttribute('data-issue'),
+              });
+              alert(`รหัส: ${r.code}\nหมดอายุใน ${r.expires_in_hours} ชม.\nส่งให้คุณ ${r.emp_name}`);
+              loadEmpList();
+            } catch (e) { alert('Error: ' + (e.message || e)); }
+          });
+        });
+      } catch (e) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (e.message || e) + '</div>';
+      }
+    }
+
+    async function loadJobs() {
+      const wrap = document.getElementById('tab-jobs');
+      wrap.innerHTML = '<div class="empty">โหลด...</div>';
+      try {
+        const r = await api.post('listJobs', { lineUserId: state.lineUserId, limit: 30 });
+        const list = r.jobs || [];
+        if (!list.length) { wrap.innerHTML = '<div class="empty">ไม่มี job</div>'; return; }
+        wrap.innerHTML = list.map(j => `
+          <div class="item">
+            <div class="item-title">${j.job_id} ${j.vendor_type === 'oem' ? '· OEM' : ''}</div>
+            <div class="item-meta">${j.finished_material_id} · ${j.qty_planned} ${j.unit || ''} · status: <strong>${j.status}</strong></div>
+            <div class="item-meta">สร้าง ${fmt(j.created_at)} · assigned: ${j.assigned_to_emp_code || '-'}</div>
+          </div>
+        `).join('');
+      } catch (e) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (e.message || e) + '</div>';
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

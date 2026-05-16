@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>งาน OEM ของฉัน — YP Production</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    .job-item { background:white; border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:8px; }
+    .job-title { font-weight:600; font-size:14px; }
+    .job-meta { font-size:12px; color:var(--muted); margin:6px 0; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:600; }
+    .empty { padding:30px; text-align:center; color:var(--muted); }
+    .status-form { margin-top:10px; padding-top:10px; border-top:1px dashed var(--border); display:none; }
+    .status-form.open { display:block; }
+    select.status-sel { width:100%; padding:10px; border:1px solid var(--border); border-radius:6px; margin-bottom:8px; }
+    video.cam { width:100%; max-height:240px; background:#000; border-radius:6px; margin-bottom:8px; object-fit:cover; }
+    .btn-camera { width:100%; padding:10px; background:var(--cherry); color:white; border:none; border-radius:6px; font-size:13px; margin-bottom:8px; cursor:pointer; }
+    .receipt-thumb { max-width:120px; border-radius:4px; margin-top:6px; }
+  </style>
+</head>
+<body>
+  <div class="card" style="max-width:600px">
+    <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
+    <div class="brand">YP PRODUCTION</div>
+    <h1>งาน OEM ของฉัน</h1>
+    <div class="subtitle" id="welcome">รายการ Job ที่จ้างผลิต</div>
+
+    <div id="error" class="error" style="display:none"></div>
+    <div id="list"><div class="empty">กำลังโหลด...</div></div>
+  </div>
+
+  <div class="page-footer">YP Production</div>
+
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script type="module">
+    import { CONFIG } from './js/config.js';
+    import { api } from './js/api.js';
+    import { initAuth, state } from './js/auth.js';
+    import { startCamera, captureFromVideoWithStamp, stopCamera } from './js/camera.js';
+
+    const statusLabel = {
+      pending_approval: 'รออนุมัติ', approved: 'อนุมัติแล้ว',
+      assigned: 'รอเริ่มผลิต', in_progress: 'กำลังผลิต',
+      completed: 'รอ PM ปิด', finalized: 'ปิดสมบูรณ์', rejected: 'ไม่อนุมัติ',
+    };
+
+    const oemStatusOptions = [
+      { v: 'material_received', l: 'รับสารจากโรงงาน' },
+      { v: 'in_progress', l: 'กำลังผลิต' },
+      { v: 'shipped_back', l: 'ส่งสินค้ากลับ' },
+      { v: 'received', l: 'โรงงานรับของแล้ว' },
+    ];
+
+    let camStream = null;
+    // scope รูปต่อ job — กัน leak ข้าม job
+    const imagesByJob = {};
+
+    async function init() {
+      const wrap = document.getElementById('list');
+      try {
+        await initAuth(CONFIG.LIFF_ID_VENDOR_JOBS);
+        const me = await api.post('getVendorMe', { lineUserId: state.lineUserId });
+        if (!me.paired) {
+          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_VENDOR}`;
+          return;
+        }
+        document.getElementById('welcome').textContent = `ลูกค้า: ${me.name}`;
+
+        const r = await api.post('listMyOEMJobs', { lineUserId: state.lineUserId });
+        const jobs = r.jobs || [];
+        if (!jobs.length) { wrap.innerHTML = '<div class="empty">ยังไม่มี job</div>'; return; }
+
+        wrap.innerHTML = jobs.map(j => `
+          <div class="job-item" data-job="${j.job_id}">
+            <div class="job-title">${j.job_id}</div>
+            <div class="job-meta">${j.finished_material_id} · ${j.qty_planned} ${j.unit || ''} · <span class="badge" style="background:#e5e7eb;color:#374151">${statusLabel[j.status] || j.status}</span></div>
+            ${j.status === 'finalized' ? '' : `
+              <button class="btn-secondary toggle-form" data-job="${j.job_id}">+ อัปเดตสถานะ</button>
+              <div class="status-form" data-form="${j.job_id}">
+                <select class="status-sel" data-sel="${j.job_id}">
+                  ${oemStatusOptions.map(o => `<option value="${o.v}">${o.l}</option>`).join('')}
+                </select>
+                <input type="text" placeholder="หมายเหตุ (optional)" data-note="${j.job_id}" />
+                <video data-cam="${j.job_id}" class="cam" autoplay playsinline style="display:none"></video>
+                <button class="btn-camera" data-startcam="${j.job_id}">เปิดกล้องถ่ายใบรับ (ถ้ามี)</button>
+                <button class="btn-camera" data-capture="${j.job_id}" style="display:none">ถ่ายรูป</button>
+                <div data-preview="${j.job_id}"></div>
+                <button class="btn-primary" data-submit="${j.job_id}">ส่งอัปเดต</button>
+              </div>
+            `}
+          </div>
+        `).join('');
+
+        // event handlers
+        wrap.querySelectorAll('[data-job].toggle-form').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-job');
+            const form = wrap.querySelector(`[data-form="${id}"]`);
+            form.classList.toggle('open');
+          });
+        });
+
+        wrap.querySelectorAll('[data-startcam]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const id = btn.getAttribute('data-startcam');
+            const cam = wrap.querySelector(`[data-cam="${id}"]`);
+            try {
+              camStream = await startCamera(cam, 'environment');
+              cam.style.display = 'block';
+              btn.style.display = 'none';
+              wrap.querySelector(`[data-capture="${id}"]`).style.display = 'block';
+            } catch (e) { alert('เปิดกล้องไม่ได้'); }
+          });
+        });
+
+        wrap.querySelectorAll('[data-capture]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-capture');
+            const cam = wrap.querySelector(`[data-cam="${id}"]`);
+            try {
+              const img = captureFromVideoWithStamp(cam, 'OEM Receipt');
+              imagesByJob[id] = img;  // scope per job
+              const preview = wrap.querySelector(`[data-preview="${id}"]`);
+              preview.innerHTML = `<img class="receipt-thumb" src="${img}" alt=""/>`;
+              stopCamera(camStream);
+              camStream = null;
+              cam.style.display = 'none';
+              btn.style.display = 'none';
+            } catch (e) {
+              try { stopCamera(camStream); camStream = null; } catch (_) {}
+              alert(e.message);
+            }
+          });
+        });
+
+        wrap.querySelectorAll('[data-submit]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const id = btn.getAttribute('data-submit');
+            const status = wrap.querySelector(`[data-sel="${id}"]`).value;
+            const note = wrap.querySelector(`[data-note="${id}"]`).value.trim();
+            btn.disabled = true; btn.textContent = 'กำลังส่ง...';
+            try {
+              await api.post('updateOEMStatus', {
+                lineUserId: state.lineUserId,
+                job_id: id,
+                status, note,
+                receipt_image: imagesByJob[id] || null,  // ใช้รูปของ job นี้เท่านั้น
+              });
+              delete imagesByJob[id];  // cleanup
+              alert('ส่งอัปเดตสำเร็จ');
+              location.reload();
+            } catch (err) {
+              alert('Error: ' + (err.message || err));
+              btn.disabled = false; btn.textContent = 'ส่งอัปเดต';
+            }
+          });
+        });
+      } catch (err) {
+        wrap.innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
