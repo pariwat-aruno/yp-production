@@ -320,6 +320,109 @@ function bootstrapOwnerFromProps() {
 }
 
 /**
+ * สร้าง 9 LIFF apps อัตโนมัติผ่าน LINE LIFF API
+ *
+ * อ่าน LINE_CHANNEL_ACCESS_TOKEN จาก Script Properties
+ * POST https://api.line.me/liff/v1/apps × 9
+ * เซ็ต LIFF_ID_* ใน Script Properties
+ * Logger.log: JS snippet ให้ copy ไปใส่ config.js
+ *
+ * idempotent: ถ้า LIFF_ID_* มีแล้ว → skip
+ *
+ * Endpoint URL ใช้ GitHub Pages: https://pariwat-aruno.github.io/yp-production/<page>.html
+ */
+function createLiffApps() {
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty('LINE_CHANNEL_ACCESS_TOKEN');
+  if (!token) throw new Error('LINE_CHANNEL_ACCESS_TOKEN ยังไม่ตั้ง');
+
+  const baseUrl = 'https://pariwat-aruno.github.io/yp-production';
+  const apps = [
+    { key: 'LIFF_ID_MYID',         page: 'myid.html',        size: 'compact', name: 'YP - My ID' },
+    { key: 'LIFF_ID_PAIR_STAFF',   page: 'pair-staff.html',  size: 'tall',    name: 'YP - Pair Staff' },
+    { key: 'LIFF_ID_PAIR_VENDOR',  page: 'pair-vendor.html', size: 'tall',    name: 'YP - Pair Vendor' },
+    { key: 'LIFF_ID_MY_JOBS',      page: 'my-jobs.html',     size: 'tall',    name: 'YP - My Jobs' },
+    { key: 'LIFF_ID_JOB_DETAIL',   page: 'job-detail.html',  size: 'full',    name: 'YP - Job Detail' },
+    { key: 'LIFF_ID_CREATE_JOB',   page: 'create-job.html',  size: 'full',    name: 'YP - Create Job' },
+    { key: 'LIFF_ID_FINALIZE',     page: 'finalize.html',    size: 'full',    name: 'YP - Finalize' },
+    { key: 'LIFF_ID_OWNER_ADMIN',  page: 'owner-admin.html', size: 'full',    name: 'YP - Owner Admin' },
+    { key: 'LIFF_ID_VENDOR_JOBS',  page: 'vendor-jobs.html', size: 'tall',    name: 'YP - Vendor Jobs' },
+  ];
+
+  const out = [];
+  const liffIds = {};
+
+  apps.forEach(app => {
+    const existing = props.getProperty(app.key);
+    if (existing) {
+      out.push(`✓ ${app.key} = ${existing} (existing)`);
+      liffIds[app.key] = existing;
+      return;
+    }
+
+    const body = {
+      view: { type: app.size, url: `${baseUrl}/${app.page}` },
+      description: app.name,
+      features: { ble: false, qrCode: false },
+      scope: ['profile', 'openid'],
+      botPrompt: 'none',
+    };
+
+    const res = UrlFetchApp.fetch('https://api.line.me/liff/v1/apps', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + token },
+      payload: JSON.stringify(body),
+      muteHttpExceptions: true,
+    });
+
+    const code = res.getResponseCode();
+    const text = res.getContentText();
+    if (code !== 200 && code !== 201) {
+      out.push(`✗ ${app.key}: HTTP ${code} ${text}`);
+      return;
+    }
+
+    const parsed = JSON.parse(text);
+    const liffId = parsed.liffId;
+    props.setProperty(app.key, liffId);
+    liffIds[app.key] = liffId;
+    out.push(`+ ${app.key} = ${liffId} (created: ${app.page})`);
+  });
+
+  // print JS snippet ให้ copy ไปใส่ config.js
+  out.push('');
+  out.push('=== Copy ลงใน liff/js/config.js ===');
+  Object.keys(liffIds).forEach(k => {
+    const pad = k + ':' + ' '.repeat(Math.max(0, 22 - k.length));
+    out.push(`  ${pad} '${liffIds[k]}',`);
+  });
+
+  const msg = out.join('\n');
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * เซ็ต 9 LIFF_ID_* ใน Script Properties (จากค่าที่สร้างใน LINE Console)
+ * รันครั้งเดียว
+ */
+function setupLiffIds() {
+  PropertiesService.getScriptProperties().setProperties({
+    'LIFF_ID_MYID':         '2010105875-pRziYwQe',
+    'LIFF_ID_PAIR_STAFF':   '2010105875-6ZMcLd9m',
+    'LIFF_ID_PAIR_VENDOR':  '2010105875-JNUtv3AT',
+    'LIFF_ID_MY_JOBS':      '2010105875-2YxJb93z',
+    'LIFF_ID_JOB_DETAIL':   '2010105875-G7UkNB0w',
+    'LIFF_ID_CREATE_JOB':   '2010105875-36nQmixM',
+    'LIFF_ID_FINALIZE':     '2010105875-Do89axus',
+    'LIFF_ID_OWNER_ADMIN':  '2010105875-XrO6M2Dv',
+    'LIFF_ID_VENDOR_JOBS':  '2010105875-nSZaKcAO',
+  });
+  return 'setupLiffIds สำเร็จ — 9 LIFF_IDs set';
+}
+
+/**
  * Helper สำหรับตั้ง integration properties ครบรอบเดียว (Stock + LINE)
  *
  * วิธีใช้: ใส่ค่าใน Script Properties manual แล้วลบ template นี้ทิ้ง
