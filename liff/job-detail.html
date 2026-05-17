@@ -7,18 +7,53 @@
   <link rel="stylesheet" href="./css/style.css" />
   <style>
     video.cam { width:100%; max-height:320px; background:#000; border-radius:8px; margin-bottom:10px; object-fit:cover; }
-    .mat-row { padding:10px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; font-size:13px; background:white; }
-    .qc-thumbs { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin:10px 0; }
-    .qc-thumb { aspect-ratio:1/1; border-radius:6px; overflow:hidden; position:relative; }
-    .qc-thumb img { width:100%; height:100%; object-fit:cover; }
-    .qc-thumb .stage { position:absolute; top:2px; left:2px; background:rgba(0,0,0,0.6); color:white; font-size:9px; padding:1px 4px; border-radius:3px; }
-    .btn-camera { width:100%; padding:12px; margin-bottom:8px; background:var(--cherry); color:white; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
-    .btn-camera:disabled { background:var(--muted); cursor:not-allowed; }
-    select.stage-sel { width:100%; padding:10px; margin-bottom:8px; border:1px solid var(--border); border-radius:6px; }
-    .section { background:#fafafa; border-radius:8px; padding:12px; margin-bottom:14px; }
-    .section-title { font-weight:600; font-size:14px; margin-bottom:8px; color:var(--cherry); }
     .info-row { display:flex; justify-content:space-between; padding:4px 0; font-size:13px; }
     .info-row .label { color:var(--muted); }
+    .section { background:#fafafa; border-radius:8px; padding:12px; margin-bottom:14px; }
+    .section-title { font-weight:700; font-size:14px; margin-bottom:8px; color:var(--cherry); }
+
+    /* Stage progress bar (10 dots) */
+    .stages-bar { display:flex; align-items:center; gap:2px; padding:8px 4px; overflow-x:auto; margin-bottom:8px; }
+    .stage-dot { flex-shrink:0; display:flex; flex-direction:column; align-items:center; min-width:55px; cursor:pointer; padding:4px; border-radius:6px; transition:background .15s; }
+    .stage-dot:hover { background:#fafafa; }
+    .stage-dot .circle { width:28px; height:28px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; color:white; margin-bottom:4px; }
+    .stage-dot.pending .circle { background:#cbd5e1; color:#475569; }
+    .stage-dot.in_progress .circle { background:#f97316; }
+    .stage-dot.completed .circle { background:#16a34a; }
+    .stage-dot.current .circle { box-shadow:0 0 0 3px rgba(200,16,46,0.3); }
+    .stage-dot .label { font-size:10px; color:#374151; text-align:center; line-height:1.2; max-width:55px; }
+    .stage-dot.active { background:var(--cherry-tint); }
+    .connector { width:8px; height:2px; background:#cbd5e1; flex-shrink:0; }
+    .connector.done { background:#16a34a; }
+
+    .current-stage-box { background:linear-gradient(135deg, var(--cherry), var(--cherry-dark)); color:#fff; padding:14px; border-radius:8px; margin-bottom:14px; }
+    .current-stage-box .label { font-size:11px; opacity:.85; }
+    .current-stage-box .name { font-size:18px; font-weight:700; margin-top:2px; }
+    .current-stage-box .note { font-size:12px; opacity:.85; margin-top:6px; }
+
+    .photo-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin:10px 0; }
+    .photo-thumb { aspect-ratio:1/1; border-radius:6px; overflow:hidden; position:relative; background:#f3f4f6; border:1px dashed #d1d5db; display:flex; align-items:center; justify-content:center; color:#9ca3af; font-size:10px; }
+    .photo-thumb img { width:100%; height:100%; object-fit:cover; }
+    .photo-thumb.has { border-style:solid; border-color:#16a34a; }
+    .photo-thumb .round { position:absolute; top:2px; right:2px; background:rgba(0,0,0,0.7); color:white; font-size:9px; padding:1px 4px; border-radius:3px; }
+
+    .btn-camera { width:100%; padding:12px; margin-bottom:8px; background:var(--cherry); color:white; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
+    .btn-camera:disabled { background:var(--muted); cursor:not-allowed; }
+    .btn-complete { width:100%; padding:14px; background:#16a34a; color:white; border:none; border-radius:8px; font-size:15px; font-weight:700; cursor:pointer; margin-top:10px; }
+    .btn-complete:disabled { background:#cbd5e1; cursor:not-allowed; }
+    .btn-rework { width:100%; padding:10px; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; border-radius:8px; font-size:13px; cursor:pointer; margin-top:8px; }
+    .photo-count { font-size:12px; color:var(--muted); text-align:center; margin:6px 0; }
+    .photo-count.ok { color:#16a34a; font-weight:600; }
+
+    /* Rework modal */
+    .modal-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:100; align-items:center; justify-content:center; padding:20px; }
+    .modal-overlay.open { display:flex; }
+    .modal { background:white; padding:18px; border-radius:10px; max-width:400px; width:100%; }
+    .modal h3 { margin:0 0 10px; color:var(--cherry); }
+    .modal label { display:block; margin-top:10px; font-size:12px; color:var(--muted); }
+    .modal select, .modal textarea { width:100%; padding:8px; font-size:13px; border:1px solid #d1d5db; border-radius:4px; box-sizing:border-box; margin-top:3px; }
+    .modal textarea { min-height:80px; resize:vertical; }
+    .modal-actions { display:flex; gap:8px; margin-top:12px; }
   </style>
 </head>
 <body>
@@ -31,60 +66,50 @@
     <div id="loading" style="padding:20px;text-align:center;color:var(--muted)">กำลังโหลด...</div>
 
     <div id="content" style="display:none">
+      <!-- Job metadata -->
       <div class="section">
-        <div class="section-title">รายละเอียด</div>
         <div class="info-row"><span class="label">Job ID:</span> <strong id="job-id"></strong></div>
         <div class="info-row"><span class="label">สินค้า:</span> <strong id="material-name"></strong></div>
-        <div class="info-row"><span class="label">ปริมาณตามแผน:</span> <strong id="qty-planned"></strong></div>
+        <div class="info-row"><span class="label">ปริมาณ:</span> <strong id="qty-planned"></strong></div>
         <div class="info-row"><span class="label">สถานะ:</span> <strong id="status"></strong></div>
+        <div class="info-row" id="vendor-row" style="display:none"><span class="label">ลูกค้า OEM:</span> <strong id="vendor-name"></strong></div>
+        <div class="info-row" id="due-row" style="display:none"><span class="label">กำหนดส่ง:</span> <strong id="due-date"></strong></div>
       </div>
 
+      <!-- Progress bar 10 stages -->
       <div class="section">
-        <div class="section-title">วัตถุดิบที่ต้องใช้</div>
-        <div id="materials"></div>
+        <div class="section-title">ความคืบหน้า (10 ขั้นตอน)</div>
+        <div class="stages-bar" id="stages-bar"></div>
       </div>
 
-      <div id="action-start" style="display:none">
-        <button id="btn-start" class="btn-primary">เริ่มผลิต</button>
-      </div>
+      <!-- Current stage section -->
+      <div id="current-stage-section"></div>
 
-      <div id="action-qc" style="display:none">
+      <!-- Selected stage photo viewer -->
+      <div id="stage-photos-section" style="display:none">
         <div class="section">
-          <div class="section-title">รูป QC ระหว่างผลิต</div>
-          <div class="qc-thumbs" id="qc-list"></div>
-
-          <select id="qc-stage" class="stage-sel">
-            <option value="start">เริ่มผลิต</option>
-            <option value="middle" selected>ระหว่างผลิต</option>
-            <option value="end">ก่อนปิดงาน</option>
-            <option value="failed">ผิดปกติ / ล้มเหลว</option>
-          </select>
-
-          <video id="cam" class="cam" autoplay playsinline style="display:none"></video>
-          <button id="btn-cam" class="btn-camera">เปิดกล้องถ่ายรูป QC</button>
-          <button id="btn-capture" class="btn-camera" style="display:none">ถ่ายรูป</button>
-        </div>
-
-        <div class="section">
-          <div class="section-title">ปิดงาน + บันทึกผลผลิต</div>
-          <div class="field">
-            <div class="label">ปริมาณผลิตจริง <span id="qty-unit"></span> <span style="color:var(--cherry)">*</span></div>
-            <input type="number" id="qty-actual" inputmode="decimal" placeholder="0" min="0" step="0.01" />
-          </div>
-          <button id="btn-close" class="btn-primary" disabled>ปิดงาน</button>
-        </div>
-
-        <div class="section">
-          <div class="section-title">รายงาน / Cancel</div>
-          <div class="field">
-            <input type="text" id="report-note" placeholder="รายงานปัญหา (ถ้ามี)" />
-            <button id="btn-report" class="btn-secondary" style="margin-top:6px">ส่งรายงาน</button>
-          </div>
-          <button id="btn-cancel" class="btn-secondary" style="background:#fee2e2;color:#991b1b;border:0;margin-top:10px">Cancel งานนี้</button>
+          <div class="section-title" id="photos-title">รูปของ stage</div>
+          <div class="photo-grid" id="photo-grid"></div>
         </div>
       </div>
 
-      <button class="btn-secondary" onclick="location.href='https://liff.line.me/' + window.LIFF_MY_JOBS" style="margin-top:14px">← กลับ</button>
+      <button class="btn-secondary" onclick="location.href='https://liff.line.me/' + window.LIFF_MY_JOBS" style="margin-top:14px">← กลับ งานของฉัน</button>
+    </div>
+  </div>
+
+  <!-- Rework modal -->
+  <div class="modal-overlay" id="rework-modal">
+    <div class="modal">
+      <h3>ขอ Rework</h3>
+      <p style="font-size:12px; color:var(--muted); margin:6px 0 0;">ย้อนกลับไป stage ก่อนหน้า → PM/Owner ต้อง approve ก่อน</p>
+      <label>กลับไป stage</label>
+      <select id="rework-stage"></select>
+      <label>เหตุผล</label>
+      <textarea id="rework-reason" placeholder="เช่น สูตรไม่ตรง spec ต้องผสมใหม่"></textarea>
+      <div class="modal-actions">
+        <button class="btn-primary" id="rework-submit">ส่งคำขอ</button>
+        <button class="btn-secondary" id="rework-cancel">ยกเลิก</button>
+      </div>
     </div>
   </div>
 
@@ -96,99 +121,204 @@
     import { api } from './js/api.js';
     import { initAuth, state } from './js/auth.js';
     import { startCamera, captureFromVideoWithStamp, stopCamera } from './js/camera.js';
-    import { showError, clearError } from './js/utils.js';
 
     window.LIFF_MY_JOBS = CONFIG.LIFF_ID_MY_JOBS;
 
     const statusLabel = {
       pending_approval: 'รออนุมัติ', approved: 'อนุมัติแล้ว', assigned: 'รอเริ่มผลิต',
-      in_progress: 'กำลังผลิต', on_hold: 'พักงาน', completed: 'รอ PM ปิดสมบูรณ์',
-      finalized: 'ปิดสมบูรณ์', cancelled: 'ยกเลิก', rejected: 'ไม่อนุมัติ',
+      in_progress: 'กำลังผลิต', on_hold: 'พัก (รอ rework)', completed: 'รอ PM finalize',
+      finalized: 'ปิดสมบูรณ์', cancelled: 'ยกเลิก',
+    };
+
+    const STAGE_LABEL = {
+      weighing: 'ชั่งตวง', mixing: 'ผสม', bulk_waiting: 'รอบรรจุ',
+      filling_primary: 'บรรจุ 1', filling_secondary: 'บรรจุ 2',
+      boxing: 'ลงกล่อง', shrink_wrap: 'ฟิล์มหด', lot_stamping: 'ยิงล๊อต',
+      cartoning: 'ลงลัง', qa_inspect: 'ตรวจ QA',
     };
 
     let jobId = null;
-    let job = null;
+    let data = null;     // { job, stages, photos_by_stage, can_qa, is_pm, min_photos_per_stage }
+    let me = null;
     let camStream = null;
-    let qcPhotosLocal = [];
+    let selectedStage = null;  // stage_code ที่ user click ดู
 
     function getJobIdFromUrl() {
-      const params = new URLSearchParams(location.search);
-      // LIFF จะ pad querystring เข้ามาเช่น ?liff.state=%2F%3Fjob%3DJOB-XXX
-      let q = params.get('job');
-      if (!q && params.get('liff.state')) {
-        const inner = new URLSearchParams(params.get('liff.state').replace(/^\/?\?/, ''));
-        q = inner.get('job');
-      }
-      return q;
+      return new URLSearchParams(location.search).get('job');
+    }
+    function fmtDate(s) {
+      if (!s) return '-';
+      try { return new Date(s).toLocaleDateString('th-TH', {day:'2-digit',month:'2-digit'}); } catch (e) { return s; }
     }
 
     async function load() {
-      const r = await api.post('getJobDetail', { lineUserId: state.lineUserId, job_id: jobId });
-      if (!r.ok) throw new Error(r.error || 'load failed');
-      job = r.job;
-
+      const r = await api.post('getJobStageProgress', { lineUserId: state.lineUserId, job_id: jobId });
+      data = r;
+      const job = r.job;
+      document.getElementById('title').textContent = `${job.job_id}`;
       document.getElementById('job-id').textContent = job.job_id;
       document.getElementById('material-name').textContent = job.finished_material_id;
       document.getElementById('qty-planned').textContent = `${job.qty_planned} ${job.unit || ''}`;
       document.getElementById('status').textContent = statusLabel[job.status] || job.status;
-      document.getElementById('qty-unit').textContent = job.unit ? `(${job.unit})` : '';
-      document.getElementById('title').textContent = `Job ${job.job_id}`;
+      if (job.vendor_type === 'oem') {
+        document.getElementById('vendor-row').style.display = 'flex';
+        document.getElementById('vendor-name').textContent = job.vendor_name || job.oem_vendor_id;
+        if (job.due_date) {
+          document.getElementById('due-row').style.display = 'flex';
+          document.getElementById('due-date').textContent = job.due_date;
+        }
+      }
+      renderStagesBar();
+      renderCurrentStageSection();
+      if (selectedStage) renderPhotosForSelected();
+    }
 
-      const matWrap = document.getElementById('materials');
-      matWrap.innerHTML = r.materials.map(m => `
-        <div class="mat-row">
-          <strong>${m.material_id}</strong> · ${m.qty_planned} · Lot: ${m.lot_id} · ${m.status}
+    function renderStagesBar() {
+      const bar = document.getElementById('stages-bar');
+      const currentStageCode = data.job.current_stage;
+      const parts = [];
+      data.stages.forEach((s, idx) => {
+        const cls = [s.status];
+        if (s.stage_code === currentStageCode) cls.push('current');
+        if (s.stage_code === selectedStage) cls.push('active');
+        const icon = s.status === 'completed' ? '✓' : s.order;
+        parts.push(`
+          <div class="stage-dot ${cls.join(' ')}" data-stage="${s.stage_code}">
+            <div class="circle">${icon}</div>
+            <div class="label">${s.label}</div>
+          </div>
+        `);
+        if (idx < data.stages.length - 1) {
+          const done = s.status === 'completed' ? 'done' : '';
+          parts.push(`<div class="connector ${done}"></div>`);
+        }
+      });
+      bar.innerHTML = parts.join('');
+      bar.querySelectorAll('.stage-dot').forEach(el => {
+        el.addEventListener('click', () => {
+          selectedStage = el.getAttribute('data-stage');
+          renderStagesBar();
+          renderPhotosForSelected();
+        });
+      });
+    }
+
+    function renderPhotosForSelected() {
+      if (!selectedStage) {
+        document.getElementById('stage-photos-section').style.display = 'none';
+        return;
+      }
+      const stage = data.stages.find(s => s.stage_code === selectedStage);
+      const photos = (data.photos_by_stage[selectedStage] || []);
+      document.getElementById('stage-photos-section').style.display = 'block';
+      document.getElementById('photos-title').textContent = `${stage.label} — รูป ${photos.length} ใบ${stage.rework_round > 0 ? ` (rework รอบ ${stage.rework_round})` : ''}`;
+      const grid = document.getElementById('photo-grid');
+      if (photos.length === 0) {
+        grid.innerHTML = '<div class="photo-thumb" style="grid-column:1/-1">ยังไม่มีรูป</div>';
+      } else {
+        grid.innerHTML = photos.map(p => `
+          <div class="photo-thumb has">
+            <img src="${p.photo_url}" alt="" loading="lazy" />
+            ${p.rework_round > 0 ? `<span class="round">R${p.rework_round}</span>` : ''}
+          </div>
+        `).join('');
+      }
+    }
+
+    function renderCurrentStageSection() {
+      const sec = document.getElementById('current-stage-section');
+      const job = data.job;
+      const currentStageCode = job.current_stage;
+      const stage = data.stages.find(s => s.stage_code === currentStageCode);
+      if (!stage) { sec.innerHTML = ''; return; }
+
+      // กำหนดสิทธิ์ทำ stage นี้
+      const isQAStage = stage.role === 'qa';
+      const canWork = isQAStage ? (data.can_qa) : true;  // staff stages: ทุก paired ทำได้
+      const isCompleted = ['finalized','completed','cancelled'].indexOf(job.status) >= 0;
+      const isOnHold = job.status === 'on_hold';
+
+      if (isCompleted) {
+        sec.innerHTML = `<div class="current-stage-box"><div class="label">สถานะ</div><div class="name">${statusLabel[job.status]}</div></div>`;
+        return;
+      }
+      if (isOnHold) {
+        sec.innerHTML = `<div class="current-stage-box" style="background:#fee2e2;color:#991b1b">
+          <div class="label">ค้าง</div>
+          <div class="name">รอ rework approve</div>
+          <div class="note">PM/Owner ต้องตอบ pending request ก่อน</div>
+        </div>`;
+        return;
+      }
+
+      const reworkBadge = stage.rework_round > 0 ? ` <span style="background:rgba(255,255,255,0.25);padding:2px 6px;border-radius:4px;font-size:11px">Rework #${stage.rework_round}</span>` : '';
+      sec.innerHTML = `
+        <div class="current-stage-box">
+          <div class="label">Stage ปัจจุบัน (${stage.order}/10)</div>
+          <div class="name">${stage.label}${reworkBadge}</div>
+          <div class="note">${canWork ? `ต้องถ่ายรูป ≥ ${data.min_photos_per_stage} ใบ ก่อนกดเสร็จ` : (isQAStage ? 'ต้องเป็น QA ถึงทำได้' : 'รอเริ่ม')}</div>
         </div>
-      `).join('');
 
-      // QC photos
-      const qcWrap = document.getElementById('qc-list');
-      qcPhotosLocal = r.qc_photos || [];
-      qcWrap.innerHTML = qcPhotosLocal.map(p =>
-        `<div class="qc-thumb"><span class="stage">${p.stage}</span><img src="${p.photo_url}" alt=""/></div>`
-      ).join('');
+        ${canWork ? `
+          <div class="section">
+            ${stage.status === 'pending' ? `
+              <button class="btn-primary" id="btn-start-stage">เริ่ม stage</button>
+            ` : `
+              <div class="photo-grid" id="cap-grid"></div>
+              <div class="photo-count ${stage.photo_count >= data.min_photos_per_stage ? 'ok' : ''}" id="photo-count-label">
+                ${stage.photo_count}/${data.min_photos_per_stage} รูป
+              </div>
+              <video id="cam" class="cam" autoplay playsinline style="display:none"></video>
+              <button class="btn-camera" id="btn-cam">เปิดกล้องถ่ายรูป</button>
+              <button class="btn-camera" id="btn-capture" style="display:none">ถ่ายรูป</button>
+              <button class="btn-complete" id="btn-complete" ${stage.photo_count < data.min_photos_per_stage ? 'disabled' : ''}>เสร็จ stage นี้</button>
+              <button class="btn-rework" id="btn-rework">ขอ Rework (ย้อนกลับ stage)</button>
+            `}
+          </div>
+        ` : ''}
+      `;
 
-      // show actions based on status
-      if (['approved', 'assigned'].indexOf(job.status) >= 0) {
-        document.getElementById('action-start').style.display = 'block';
+      // populate placeholder grid (4 slots)
+      if (stage.status === 'in_progress' && canWork) {
+        const grid = document.getElementById('cap-grid');
+        const photos = data.photos_by_stage[currentStageCode] || [];
+        const photosThisRound = photos.filter(p => (p.rework_round || 0) === stage.rework_round);
+        const cells = [];
+        for (let i = 0; i < Math.max(data.min_photos_per_stage, photosThisRound.length); i++) {
+          const p = photosThisRound[i];
+          if (p) cells.push(`<div class="photo-thumb has"><img src="${p.photo_url}" /></div>`);
+          else cells.push(`<div class="photo-thumb">รอ</div>`);
+        }
+        grid.innerHTML = cells.join('');
       }
-      if (['in_progress'].indexOf(job.status) >= 0) {
-        document.getElementById('action-qc').style.display = 'block';
-      }
+
+      // bind events
+      const btnStart = document.getElementById('btn-start-stage');
+      if (btnStart) btnStart.addEventListener('click', onStartStage);
+      const btnCam = document.getElementById('btn-cam');
+      if (btnCam) btnCam.addEventListener('click', onOpenCam);
+      const btnCap = document.getElementById('btn-capture');
+      if (btnCap) btnCap.addEventListener('click', onCapture);
+      const btnComp = document.getElementById('btn-complete');
+      if (btnComp) btnComp.addEventListener('click', onComplete);
+      const btnRework = document.getElementById('btn-rework');
+      if (btnRework) btnRework.addEventListener('click', onOpenRework);
     }
 
-    async function init() {
+    async function onStartStage() {
       try {
-        await initAuth(CONFIG.LIFF_ID_JOB_DETAIL);
-        const me = await api.post('getMe', { lineUserId: state.lineUserId });
-        if (!me.paired) {
-          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_STAFF}`;
-          return;
-        }
-
-        jobId = getJobIdFromUrl();
-        if (!jobId) {
-          document.getElementById('loading').innerHTML = '<div class="error" style="display:block">ไม่ระบุ Job ID</div>';
-          return;
-        }
-
+        await api.post('startStage', {
+          lineUserId: state.lineUserId,
+          job_id: jobId,
+          stage_code: data.job.current_stage,
+        });
         await load();
-        document.getElementById('loading').style.display = 'none';
-        document.getElementById('content').style.display = 'block';
       } catch (err) {
-        document.getElementById('loading').innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+        alert(err.code === 'wrong_stage' ? 'ผิด stage' : (err.message || err));
       }
     }
 
-    document.getElementById('btn-start').addEventListener('click', async () => {
-      if (!confirm('เริ่มผลิตและเบิกสารตามแผน?')) return;
-      try {
-        await api.post('startJob', { lineUserId: state.lineUserId, job_id: jobId });
-        location.reload();
-      } catch (err) { alert('Error: ' + (err.message || err)); }
-    });
-
-    document.getElementById('btn-cam').addEventListener('click', async () => {
+    async function onOpenCam() {
       try {
         const video = document.getElementById('cam');
         camStream = await startCamera(video, 'environment');
@@ -196,91 +326,109 @@
         document.getElementById('btn-cam').style.display = 'none';
         document.getElementById('btn-capture').style.display = 'block';
       } catch (e) { alert('เปิดกล้องไม่ได้: ' + e.message); }
-    });
+    }
 
-    document.getElementById('btn-capture').addEventListener('click', async () => {
+    async function onCapture() {
       const btn = document.getElementById('btn-capture');
       const video = document.getElementById('cam');
-      // disable button + reset state ในทุก path (กัน spam-tap + camera leak)
       btn.disabled = true;
-      const origText = btn.textContent;
+      const orig = btn.textContent;
       btn.textContent = 'กำลังอัปโหลด...';
       try {
-        const stage = document.getElementById('qc-stage').value;
-        const dataUrl = captureFromVideoWithStamp(video, `QC ${stage}`);
-
-        const r = await api.post('addQCPhoto', {
+        const stage = data.stages.find(s => s.stage_code === data.job.current_stage);
+        const dataUrl = captureFromVideoWithStamp(video, {
+          stageLabel: stage.label,
+          batchNo: jobId,
+          actorName: me.name,
+        });
+        await api.post('addStagePhoto', {
           lineUserId: state.lineUserId,
           job_id: jobId,
-          stage: stage,
+          stage_code: data.job.current_stage,
           image: dataUrl,
         });
-
-        const qcWrap = document.getElementById('qc-list');
-        const div = document.createElement('div');
-        div.className = 'qc-thumb';
-        div.innerHTML = `<span class="stage">${stage}</span><img src="${r.photo_url}" alt=""/>`;
-        qcWrap.appendChild(div);
-
-        qcPhotosLocal.push({ photo_url: r.photo_url, stage });
-        updateCloseBtn();
+        await load();
       } catch (err) {
         alert('Error: ' + (err.message || err));
       } finally {
-        // always: stop camera + reset UI ไม่ว่า capture/upload จะ fail หรือไม่
         try { stopCamera(camStream); } catch (_) {}
         camStream = null;
-        video.style.display = 'none';
-        document.getElementById('btn-cam').style.display = 'block';
-        document.getElementById('btn-cam').textContent = 'เปิดกล้องถ่ายเพิ่ม';
-        btn.style.display = 'none';
         btn.disabled = false;
-        btn.textContent = origText;
+        btn.textContent = orig;
       }
-    });
-
-    document.getElementById('qty-actual').addEventListener('input', updateCloseBtn);
-
-    function updateCloseBtn() {
-      const qty = parseFloat(document.getElementById('qty-actual').value);
-      document.getElementById('btn-close').disabled = !(qty > 0 && qcPhotosLocal.length >= 1);
     }
 
-    document.getElementById('btn-close').addEventListener('click', async () => {
-      const qty = parseFloat(document.getElementById('qty-actual').value);
-      if (!(qty > 0)) return;
-      if (!confirm(`ปิดงาน ${jobId} ผลิตจริง ${qty} ${job.unit || ''} ?`)) return;
+    async function onComplete() {
+      if (!confirm('เสร็จ stage นี้ + ไปต่อ stage ถัดไป?')) return;
       try {
-        await api.post('closeJob', { lineUserId: state.lineUserId, job_id: jobId, qty_actual: qty });
-        alert('ปิดงานเรียบร้อย รอ PM ปิดสมบูรณ์');
-        location.href = `https://liff.line.me/${CONFIG.LIFF_ID_MY_JOBS}`;
+        const r = await api.post('completeStage', {
+          lineUserId: state.lineUserId,
+          job_id: jobId,
+          stage_code: data.job.current_stage,
+        });
+        if (r.job_completed) alert('เสร็จสมบูรณ์! รอ PM กด finalize');
+        else alert(`เสร็จ stage นี้แล้ว → ${STAGE_LABEL[r.next_stage] || r.next_stage}`);
+        await load();
       } catch (err) {
         const msg = {
-          'need_qc_photo': 'ต้องมีรูป QC อย่างน้อย 1 ใบ',
-          'invalid_qty_actual': 'จำนวนต้องมากกว่า 0',
+          'not_enough_photos': `ต้องถ่ายรูป ≥ ${data.min_photos_per_stage} ใบ`,
+          'stage_not_active': 'stage ยังไม่ active',
         }[err.code] || ('Error: ' + (err.message || err));
         alert(msg);
       }
+    }
+
+    // ----- Rework modal -----
+    function onOpenRework() {
+      const select = document.getElementById('rework-stage');
+      const currentOrder = data.stages.find(s => s.stage_code === data.job.current_stage).order;
+      const earlier = data.stages.filter(s => s.order < currentOrder);
+      select.innerHTML = earlier.map(s => `<option value="${s.stage_code}">${s.order}. ${s.label}</option>`).join('');
+      document.getElementById('rework-reason').value = '';
+      document.getElementById('rework-modal').classList.add('open');
+    }
+    document.getElementById('rework-cancel').addEventListener('click', () => {
+      document.getElementById('rework-modal').classList.remove('open');
+    });
+    document.getElementById('rework-submit').addEventListener('click', async () => {
+      const backTo = document.getElementById('rework-stage').value;
+      const reason = document.getElementById('rework-reason').value.trim();
+      if (!reason) { alert('กรอกเหตุผล'); return; }
+      try {
+        await api.post('requestRework', {
+          lineUserId: state.lineUserId,
+          job_id: jobId,
+          back_to_stage: backTo,
+          reason,
+        });
+        alert('ส่งคำขอ rework แล้ว → รอ PM/Owner approve');
+        document.getElementById('rework-modal').classList.remove('open');
+        await load();
+      } catch (err) {
+        alert('Error: ' + (err.message || err));
+      }
     });
 
-    document.getElementById('btn-report').addEventListener('click', async () => {
-      const note = document.getElementById('report-note').value.trim();
-      if (!note) { alert('กรุณาใส่รายงาน'); return; }
+    async function init() {
       try {
-        await api.post('reportIssue', { lineUserId: state.lineUserId, job_id: jobId, note });
-        alert('ส่งรายงานให้ PM/Owner แล้ว');
-        document.getElementById('report-note').value = '';
-      } catch (err) { alert('Error: ' + (err.message || err)); }
-    });
-
-    document.getElementById('btn-cancel').addEventListener('click', async () => {
-      if (!confirm('Cancel งานนี้? — สารที่จองจะถูกคืน')) return;
-      try {
-        await api.post('cancelJob', { lineUserId: state.lineUserId, job_id: jobId });
-        alert('Cancel เรียบร้อย');
-        location.href = `https://liff.line.me/${CONFIG.LIFF_ID_MY_JOBS}`;
-      } catch (err) { alert('Error: ' + (err.message || err)); }
-    });
+        await initAuth(CONFIG.LIFF_ID_JOB_DETAIL);
+        me = await api.post('getMe', { lineUserId: state.lineUserId });
+        if (!me.paired) {
+          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_STAFF}`;
+          return;
+        }
+        jobId = getJobIdFromUrl();
+        if (!jobId) {
+          document.getElementById('loading').innerHTML = '<div class="error" style="display:block">ไม่ระบุ Job ID</div>';
+          return;
+        }
+        await load();
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('content').style.display = 'block';
+      } catch (err) {
+        document.getElementById('loading').innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+      }
+    }
 
     init();
   </script>

@@ -93,13 +93,23 @@ function isPM(lineUserId) {
 }
 
 /**
- * เช็คว่า lineUserId เป็น Staff/PM/Owner (paired แล้ว)
+ * เช็คว่า lineUserId เป็น Staff/QA/PM/Owner (paired แล้ว)
  */
 function isPairedStaff(lineUserId) {
   if (!lineUserId) return false;
   const info = getPairedInfo_(lineUserId);
   return info.paired && info.is_active &&
-         (info.role === 'staff' || info.role === 'pm' || info.role === 'owner');
+         ['staff', 'qa', 'pm', 'owner'].indexOf(info.role) >= 0;
+}
+
+/**
+ * เช็คว่า lineUserId เป็น QA หรือ Owner
+ */
+function isQA(lineUserId) {
+  if (!lineUserId) return false;
+  if (isOwner(lineUserId)) return true;
+  const info = getPairedInfo_(lineUserId);
+  return info.paired && info.is_active && (info.role === 'qa' || info.role === 'owner');
 }
 
 function pushToAllOwners(messages) {

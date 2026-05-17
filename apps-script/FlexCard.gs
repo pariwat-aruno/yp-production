@@ -104,6 +104,38 @@ function buildJobAssignedCard(args) {
   };
 }
 
+function buildReworkRequestCard(args) {
+  return {
+    type: 'bubble',
+    size: 'mega',
+    header: fcHeader_('⚠️ ขอ Rework'),
+    body: {
+      type: 'box', layout: 'vertical', spacing: 'md', paddingAll: '16px',
+      contents: [
+        fcRow_('Job ID', args.job_id),
+        fcRow_('ปัจจุบัน', args.from_stage),
+        fcRow_('ขอกลับไป', args.back_to_stage, FC_PRIMARY),
+        fcRow_('ผู้ขอ', args.requester_name),
+        { type: 'separator', margin: 'md' },
+        { type: 'text', text: 'เหตุผล:', size: 'xs', color: FC_MUTED, margin: 'md' },
+        { type: 'text', text: args.reason, size: 'sm', wrap: true, color: FC_TEXT },
+        { type: 'separator', margin: 'md' },
+        fcRow_('Pending', args.pending_id),
+      ],
+    },
+    footer: {
+      type: 'box', layout: 'vertical', paddingAll: '12px',
+      contents: [{
+        type: 'button', style: 'primary', color: FC_PRIMARY,
+        action: {
+          type: 'uri', label: 'เปิด admin → Approvals',
+          uri: `https://liff.line.me/${fcGetScriptProp_('LIFF_ID_OWNER_ADMIN')}?tab=approvals`,
+        },
+      }],
+    },
+  };
+}
+
 function buildPendingOEMJobCard(args) {
   return {
     type: 'bubble',

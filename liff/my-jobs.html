@@ -6,17 +6,23 @@
   <title>งานของฉัน — YP Production</title>
   <link rel="stylesheet" href="./css/style.css" />
   <style>
-    .job-item { background:white; border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:8px; cursor:pointer; }
-    .job-item-title { font-weight:600; font-size:15px; }
-    .job-item-meta { font-size:12px; color:var(--muted); margin-top:4px; }
-    .badge { display:inline-block; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:600; margin-left:6px; }
-    .badge-assigned { background:#dbeafe; color:#1e40af; }
-    .badge-in_progress { background:#fed7aa; color:#9a3412; }
-    .badge-completed { background:#d1fae5; color:#065f46; }
-    .badge-on_hold { background:#fecaca; color:#991b1b; }
-    .badge-pending_approval { background:#e5e7eb; color:#374151; }
+    .stage-item { background:white; border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:8px; cursor:pointer; transition:border-color .15s; }
+    .stage-item:hover { border-color:var(--cherry); }
+    .stage-row { display:flex; justify-content:space-between; align-items:flex-start; }
+    .stage-name { font-weight:700; font-size:16px; color:var(--cherry); }
+    .stage-meta { font-size:13px; color:#374151; margin-top:6px; }
+    .badge { display:inline-block; padding:3px 9px; border-radius:6px; font-size:11px; font-weight:600; }
+    .badge.pending { background:#e5e7eb; color:#374151; }
+    .badge.in_progress { background:#fed7aa; color:#9a3412; }
+    .badge.oem { background:#fbbf24; color:#78350f; margin-left:4px; }
+    .badge.rework { background:#fee2e2; color:#991b1b; margin-left:4px; }
     .empty { padding:30px; text-align:center; color:var(--muted); }
-    .badge-oem { background:#fbbf24; color:#78350f; }
+    .photo-progress { margin-top:8px; font-size:12px; color:var(--muted); }
+    .photo-bar { background:#e5e7eb; height:6px; border-radius:3px; margin-top:3px; overflow:hidden; }
+    .photo-bar > div { height:100%; background:var(--cherry); transition:width .2s; }
+    .filter-bar { display:flex; gap:6px; margin-bottom:12px; }
+    .chip { padding:5px 12px; border-radius:14px; border:1px solid var(--border); background:#fff; font-size:12px; cursor:pointer; }
+    .chip.active { background:var(--cherry); color:#fff; border-color:var(--cherry); }
   </style>
 </head>
 <body>
@@ -24,10 +30,15 @@
     <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
     <div class="brand">YP PRODUCTION</div>
     <h1>งานของฉัน</h1>
-    <div class="subtitle">รายการใบสั่งผลิตที่ assign ให้</div>
+    <div class="subtitle" id="subtitle">รายการ stage ที่พร้อมรับ — ใครก็เลือกได้</div>
+
+    <div class="filter-bar" id="filter-bar">
+      <button class="chip active" data-filter="all">ทั้งหมด</button>
+      <button class="chip" data-filter="staff">งาน Staff (1-9)</button>
+      <button class="chip" data-filter="qa">QA (10)</button>
+    </div>
 
     <div id="error" class="error" style="display:none"></div>
-
     <div id="list"><div class="empty">กำลังโหลด...</div></div>
   </div>
 
@@ -39,61 +50,95 @@
     import { api } from './js/api.js';
     import { initAuth, state } from './js/auth.js';
 
-    const statusLabel = {
-      pending_approval: 'รออนุมัติ',
-      approved: 'อนุมัติแล้ว',
-      assigned: 'รอเริ่มผลิต',
-      in_progress: 'กำลังผลิต',
-      on_hold: 'พักงาน',
-      completed: 'รอ PM ปิดสมบูรณ์',
+    const els = {
+      list: document.getElementById('list'),
+      filter: document.getElementById('filter-bar'),
+      subtitle: document.getElementById('subtitle'),
     };
+
+    let allStages = [];
+    let currentFilter = 'all';
+    let me = null;
 
     function formatDate(s) {
       if (!s) return '-';
       try {
         const d = new Date(s);
-        return d.toLocaleDateString('th-TH', { day:'2-digit', month:'2-digit', year:'numeric' });
+        return d.toLocaleDateString('th-TH', { day:'2-digit', month:'2-digit' });
       } catch (e) { return String(s); }
     }
 
+    function renderList() {
+      let filtered = allStages;
+      if (currentFilter === 'qa') {
+        filtered = allStages.filter(s => s.stage_code === 'qa_inspect');
+      } else if (currentFilter === 'staff') {
+        filtered = allStages.filter(s => s.stage_code !== 'qa_inspect');
+      }
+      if (!filtered.length) {
+        els.list.innerHTML = '<div class="empty">ไม่มี stage ที่พร้อมรับในตอนนี้</div>';
+        return;
+      }
+      els.list.innerHTML = filtered.map(s => {
+        const reworkBadge = (s.rework_round > 0) ? `<span class="badge rework">Rework #${s.rework_round}</span>` : '';
+        const oemBadge = s.vendor_type === 'oem' ? `<span class="badge oem">OEM</span>` : '';
+        const stageBadge = `<span class="badge ${s.status}">${s.status === 'in_progress' ? 'กำลังทำ' : 'รอเริ่ม'}</span>`;
+        const photoPct = Math.min(100, (s.photo_count / 4) * 100);
+        const vendorLine = s.vendor_name ? `<div style="font-size:12px;color:var(--muted)">ลูกค้า: ${s.vendor_name}</div>` : '';
+        const dueLine = s.due_date ? `<div style="font-size:12px;color:var(--muted)">กำหนดส่ง ${formatDate(s.due_date)}</div>` : '';
+        return `
+          <div class="stage-item" data-job="${s.job_id}" data-stage="${s.stage_code}">
+            <div class="stage-row">
+              <div>
+                <div class="stage-name">${s.stage_label}</div>
+                <div style="font-size:13px;font-weight:600;color:#374151;margin-top:2px">${s.finished_material_id} · ${s.qty_planned} ${s.unit || ''}</div>
+              </div>
+              <div style="text-align:right">
+                ${stageBadge} ${oemBadge} ${reworkBadge}
+                <div style="font-size:11px;color:var(--muted);margin-top:4px">${s.job_id}</div>
+              </div>
+            </div>
+            ${vendorLine}
+            ${dueLine}
+            <div class="photo-progress">รูป QC ${s.photo_count}/4
+              <div class="photo-bar"><div style="width:${photoPct}%"></div></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      els.list.querySelectorAll('.stage-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const jobId = el.getAttribute('data-job');
+          location.href = `https://liff.line.me/${CONFIG.LIFF_ID_JOB_DETAIL}?job=${encodeURIComponent(jobId)}`;
+        });
+      });
+    }
+
+    els.filter.addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip');
+      if (!btn) return;
+      els.filter.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      currentFilter = btn.getAttribute('data-filter');
+      renderList();
+    });
+
     async function init() {
-      const wrap = document.getElementById('list');
       try {
         await initAuth(CONFIG.LIFF_ID_MY_JOBS);
-        const me = await api.post('getMe', { lineUserId: state.lineUserId });
+        me = await api.post('getMe', { lineUserId: state.lineUserId });
         if (!me.paired) {
           location.href = `https://liff.line.me/${CONFIG.LIFF_ID_PAIR_STAFF}`;
           return;
         }
+        els.subtitle.textContent = `${me.name} (${me.role}) — รายการ stage ที่พร้อมรับ`;
 
-        const r = await api.post('listMyJobs', { lineUserId: state.lineUserId });
-        const jobs = r.jobs || [];
-        if (!jobs.length) {
-          wrap.innerHTML = '<div class="empty">ยังไม่มีงานที่ได้รับมอบหมาย</div>';
-          return;
-        }
-
-        wrap.innerHTML = jobs.map(j => {
-          const badge = `<span class="badge badge-${j.status}">${statusLabel[j.status] || j.status}</span>`;
-          const oemBadge = j.vendor_type === 'oem' ? `<span class="badge badge-oem">OEM</span>` : '';
-          return `
-            <div class="job-item" data-id="${j.job_id}">
-              <div class="job-item-title">${j.finished_material_id} ${badge} ${oemBadge}</div>
-              <div class="job-item-meta">
-                Job ${j.job_id} · ${j.qty_planned} ${j.unit || ''} · สร้าง ${formatDate(j.created_at)}
-              </div>
-            </div>
-          `;
-        }).join('');
-
-        wrap.querySelectorAll('.job-item').forEach(el => {
-          el.addEventListener('click', () => {
-            const jobId = el.getAttribute('data-id');
-            location.href = `https://liff.line.me/${CONFIG.LIFF_ID_JOB_DETAIL}?job=${encodeURIComponent(jobId)}`;
-          });
-        });
+        const r = await api.post('listAvailableStages', { lineUserId: state.lineUserId });
+        allStages = r.stages || [];
+        renderList();
       } catch (err) {
-        wrap.innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
+        els.list.innerHTML = '<div class="error" style="display:block">' + (err.message || err) + '</div>';
       }
     }
 

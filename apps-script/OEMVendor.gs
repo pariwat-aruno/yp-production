@@ -13,7 +13,7 @@ function addEmployee(payload) {
     const name = (payload.name || '').trim();
     const role = payload.role || 'staff';
     if (!name) return { ok: false, error: 'missing_name' };
-    if (['owner', 'pm', 'staff'].indexOf(role) === -1) return { ok: false, error: 'invalid_role' };
+    if (['owner', 'pm', 'qa', 'staff'].indexOf(role) === -1) return { ok: false, error: 'invalid_role' };
 
     const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
     const empCode = nextId(ss, 'Employees', 'EMP', false);

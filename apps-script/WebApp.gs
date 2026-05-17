@@ -64,12 +64,21 @@ function dispatchAction_(action, payload) {
     case 'redeemPairing':          return redeemPairingCode(payload);
 
     // === Job (Staff) ===
-    case 'listMyJobs':             return listMyJobs(payload);
+    case 'listMyJobs':             return listMyJobs(payload);   // deprecated, use listAvailableStages
     case 'getJobDetail':           return getJobDetail(payload);
-    case 'startJob':               return startJob(payload);
-    case 'addQCPhoto':             return addQCPhoto(payload);
-    case 'closeJob':               return closeJob(payload);
     case 'reportIssue':            return reportIssue(payload);
+
+    // === Stages (station-based workflow) ===
+    case 'listAvailableStages':    return listAvailableStages(payload);
+    case 'startStage':             return startStage(payload);
+    case 'addStagePhoto':          return addStagePhoto(payload);
+    case 'completeStage':          return completeStage(payload);
+    case 'getJobStageProgress':    return getJobStageProgress(payload);
+
+    // === Rework (Staff request, PM/Owner decide) ===
+    case 'requestRework':          return requestRework(payload);
+    case 'approveRework':          return approveRework(payload);
+    case 'rejectRework':           return rejectRework(payload);
 
     // === Job (PM) ===
     case 'createInHouseJob':       return createInHouseJob(payload);

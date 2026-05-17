@@ -46,36 +46,22 @@ function approveOEMJob(payload) {
     pendSh.getRange(rowIdx, 7).setValue(lineUserId);
     pendSh.getRange(rowIdx, 8).setValue(formatISOBangkok(now));
 
-    // push notifications: staff + vendor
+    // push notification: broadcast → ทุก paired staff (station-based)
     try {
       const ref = findJobRow_(ss, jobId);
       const headers = ss.getSheetByName('Job_Orders').getDataRange().getValues()[0];
       const job = rowToJobObject_(headers, ref.row);
 
-      // staff
-      if (job.assigned_to_emp_code) {
-        const userMap = ss.getSheetByName('User_Map').getDataRange().getValues();
-        const staff = userMap.slice(1).find(r => r[1] === job.assigned_to_emp_code && r[3] === true);
-        if (staff) {
-          pushMessage(staff[0], [{
-            type: 'flex',
-            altText: `OEM Job อนุมัติแล้ว ${jobId}`,
-            contents: buildJobAssignedCard({
-              job_id: jobId,
-              material_name: job.finished_material_id,
-              qty: job.qty_planned,
-              unit: job.unit,
-            }),
-          }]);
-        }
-      }
-
-      // vendor (เพิ่ม welcome push เพื่อ track ผ่าน LIFF)
-      const vendorMap = ss.getSheetByName('Vendor_User_Map').getDataRange().getValues();
-      const vendor = vendorMap.slice(1).find(r => r[1] === job.oem_vendor_id && r[3] === true);
-      if (vendor) {
-        pushText(vendor[0], `Job ${jobId} ของคุณได้รับการอนุมัติแล้ว เริ่มดำเนินการแล้ว`);
-      }
+      pushToAllOwners([{
+        type: 'flex',
+        altText: `OEM Job อนุมัติแล้ว ${jobId}`,
+        contents: buildJobAssignedCard({
+          job_id: jobId,
+          material_name: job.finished_material_id,
+          qty: job.qty_planned,
+          unit: job.unit,
+        }),
+      }]);
     } catch (e) {
       logWarn('approveOEMJob_push_failed', e.message);
     }

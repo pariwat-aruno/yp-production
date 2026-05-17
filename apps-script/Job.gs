@@ -97,7 +97,6 @@ function createInHouseJob(payload) {
     if (!payload.materials || !Array.isArray(payload.materials) || payload.materials.length === 0) {
       return { ok: false, error: 'missing_materials' };
     }
-    if (!payload.assigned_to_emp_code) return { ok: false, error: 'missing_assigned_to' };
 
     const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
     const now = new Date();
@@ -109,7 +108,6 @@ function createInHouseJob(payload) {
       const m = payload.materials[i];
       const r = callStockReserveLot(m.lot_id, m.qty_planned, jobId);
       if (!r.ok) {
-        // rollback
         reservedList.forEach(rl => {
           try { callStockReleaseLot(rl.reservation_id); } catch (e) {}
         });
@@ -118,26 +116,33 @@ function createInHouseJob(payload) {
       reservedList.push({ ...m, reservation_id: r.reservation_id });
     }
 
-    // Step 2: insert Job_Orders
+    // Step 2: insert Job_Orders (current_stage = stage แรก 'weighing')
+    // schema: job_id, vendor_type, oem_vendor_id, finished_material_id, recipe_id,
+    //         qty_planned, qty_actual, yield_pct, unit, source, status,
+    //         created_by, created_at, approved_by, approved_at,
+    //         current_stage,
+    //         started_at, completed_at, finalized_at, cost_total, note,
+    //         due_date, po_number, customer_contact_person, customer_phone
     ss.getSheetByName('Job_Orders').appendRow([
       jobId,
       'in_house',
-      '',  // oem_vendor_id
+      '',
       payload.finished_material_id,
       payload.recipe_id,
-      qty, '', '',  // qty_actual, yield_pct
+      qty, '', '',
       payload.unit || '',
       payload.source || 'manual',
-      'assigned',  // status (in-house auto-approve)
+      'assigned',
       lineUserId, formatISOBangkok(now),
-      lineUserId, formatISOBangkok(now),  // auto-approve = self
-      payload.assigned_to_emp_code,
-      '', '', '',  // started_at, completed_at, finalized_at
-      '',  // cost_total
+      lineUserId, formatISOBangkok(now),
+      'weighing',  // current_stage
+      '', '', '',
+      '',
       payload.note || '',
+      '', '', '', '',  // OEM tracking fields (empty for in-house)
     ]);
 
-    // Step 3: insert Job_Materials (batch IDs ป้องกัน race จาก nextId)
+    // Step 3: insert Job_Materials (batch IDs)
     const jmtIds = nextIdBatch(ss, 'Job_Materials', 'JMT', true, reservedList.length);
     reservedList.forEach((m, idx) => {
       ss.getSheetByName('Job_Materials').appendRow([
@@ -148,27 +153,26 @@ function createInHouseJob(payload) {
       ]);
     });
 
-    // push notification → assigned staff
+    // Step 4: auto-create 10 production stages
+    createStagesForJob_(ss, jobId);
+
+    // push notification → all paired staff (no specific assignee — station-based)
     try {
-      const empMap = ss.getSheetByName('User_Map').getDataRange().getValues();
-      const assignedUid = empMap.slice(1).find(r => r[1] === payload.assigned_to_emp_code && r[3] === true);
-      if (assignedUid) {
-        pushMessage(assignedUid[0], [{
-          type: 'flex',
-          altText: `งานผลิตใหม่ ${jobId}`,
-          contents: buildJobAssignedCard({
-            job_id: jobId,
-            material_name: payload.material_name || payload.finished_material_id,
-            qty: qty,
-            unit: payload.unit || '',
-          }),
-        }]);
-      }
+      pushToAllOwners([{
+        type: 'flex',
+        altText: `งานผลิตใหม่ ${jobId}`,
+        contents: buildJobAssignedCard({
+          job_id: jobId,
+          material_name: payload.material_name || payload.finished_material_id,
+          qty: qty,
+          unit: payload.unit || '',
+        }),
+      }]);
     } catch (e) {
       logWarn('createInHouseJob_push_failed', e.message);
     }
 
-    logInfo('createInHouseJob', `${jobId} → ${payload.assigned_to_emp_code}`);
+    logInfo('createInHouseJob', `${jobId} qty=${qty}`);
     return { ok: true, job_id: jobId, reserved: reservedList.length };
   } catch (e) {
     logError('createInHouseJob', e.message, payload);
@@ -206,7 +210,7 @@ function createOEMJob(payload) {
       reservedList.push({ ...m, reservation_id: r.reservation_id });
     }
 
-    // insert Job_Orders (status=pending_approval)
+    // insert Job_Orders (status=pending_approval, current_stage='weighing')
     ss.getSheetByName('Job_Orders').appendRow([
       jobId, 'oem', payload.oem_vendor_id,
       payload.finished_material_id, payload.recipe_id,
@@ -215,11 +219,10 @@ function createOEMJob(payload) {
       payload.source || 'manual',
       'pending_approval',
       lineUserId, formatISOBangkok(now),
-      '', '',  // approved_by, approved_at (รอ Owner)
-      payload.assigned_to_emp_code || '',
+      '', '',
+      'weighing',  // current_stage
       '', '', '',
       '', payload.note || '',
-      // OEM tracking fields
       payload.due_date || '',
       payload.po_number || '',
       payload.customer_contact_person || '',
@@ -245,6 +248,9 @@ function createOEMJob(payload) {
       lineUserId, formatISOBangkok(now),
       'pending', '', '', '',
     ]);
+
+    // auto-create 10 production stages (รอจนกว่า Owner approve ถึงจะ workable แต่ row พร้อม)
+    createStagesForJob_(ss, jobId);
 
     // push → Owner
     try {
@@ -300,24 +306,25 @@ function listJobs(payload) {
   }
 }
 
+/**
+ * listMyJobs — deprecated, replaced by listAvailableStages (Stages.gs)
+ * เก็บไว้เพื่อ backward-compat: คืน jobs ที่กำลัง active (status approved/assigned/in_progress/on_hold/completed)
+ */
 function listMyJobs(payload) {
   try {
     const lineUserId = payload && payload.lineUserId;
     if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
 
-    const info = getPairedInfo_(lineUserId);
-    const empCode = info.emp_code;
-
     const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
     const data = ss.getSheetByName('Job_Orders').getDataRange().getValues();
     const headers = data[0];
+    const statusCol = headers.indexOf('status');
+    const createdCol = headers.indexOf('created_at');
 
-    const rows = data.slice(1).filter(r => {
-      if (r[15] !== empCode) return false;  // assigned_to_emp_code
-      return ['approved', 'assigned', 'in_progress', 'on_hold', 'completed'].indexOf(r[10]) >= 0;
-    });
-
-    rows.sort((a, b) => new Date(b[12]) - new Date(a[12]));
+    const rows = data.slice(1).filter(r =>
+      ['approved', 'assigned', 'in_progress', 'on_hold', 'completed'].indexOf(r[statusCol]) >= 0
+    );
+    rows.sort((a, b) => new Date(b[createdCol]) - new Date(a[createdCol]));
 
     return { ok: true, jobs: rows.map(r => rowToJobObject_(headers, r)) };
   } catch (e) {
@@ -443,18 +450,9 @@ function getJobDetail(payload) {
     const headers = ss.getSheetByName('Job_Orders').getDataRange().getValues()[0];
     const job = rowToJobObject_(headers, ref.row);
 
-    // permission check
-    if (isOwner(lineUserId)) {
-      // Owner ดูได้หมด
-    } else {
-      if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
-      // staff ดูได้แค่ที่ assign ตัวเอง (เว้น PM ดูได้หมด)
-      if (!isPM(lineUserId)) {
-        const info = getPairedInfo_(lineUserId);
-        if (job.assigned_to_emp_code !== info.emp_code) {
-          return { ok: false, error: 'forbidden' };
-        }
-      }
+    // permission check — station-based: ทุก paired staff ดู job ใดก็ได้
+    if (!isOwner(lineUserId) && !isPairedStaff(lineUserId)) {
+      return { ok: false, error: 'not_paired_staff' };
     }
 
     // load materials
@@ -485,184 +483,8 @@ function getJobDetail(payload) {
   }
 }
 
-// ========== startJob ==========
-
-function startJob(payload) {
-  try {
-    const lineUserId = payload && payload.lineUserId;
-    const jobId = payload && payload.job_id;
-    if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
-
-    const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
-    const ref = findJobRow_(ss, jobId);
-    if (!ref) return { ok: false, error: 'job_not_found' };
-
-    const headers = ss.getSheetByName('Job_Orders').getDataRange().getValues()[0];
-    const job = rowToJobObject_(headers, ref.row);
-
-    // permission
-    const info = getPairedInfo_(lineUserId);
-    if (!isPM(lineUserId) && job.assigned_to_emp_code !== info.emp_code) {
-      return { ok: false, error: 'not_assigned_to_you' };
-    }
-
-    if (job.status !== 'approved' && job.status !== 'assigned') {
-      return { ok: false, error: 'invalid_status', current: job.status };
-    }
-
-    // issue all materials (programmatic) — ส่ง reservation_id ที่เก็บไว้ตอน createInHouseJob/createOEMJob
-    // Job_Materials cols: 0=jmt_id 1=job_id 2=mat_id 3=qty_planned 4=qty_actual 5=lot_id 6=reservation_id 7=status
-    const matData = ss.getSheetByName('Job_Materials').getDataRange().getValues();
-    const matsForJob = matData.slice(1).filter(r => r[1] === jobId && r[7] === 'reserved');
-
-    const failed = [];
-    matsForJob.forEach(m => {
-      const resId = m[6];  // reservation_id
-      if (!resId) {
-        failed.push({ job_material_id: m[0], error: 'missing_reservation_id' });
-        return;
-      }
-      const r = callStockIssueMaterialFromJob(resId, lineUserId);
-      if (!r.ok) {
-        failed.push({ job_material_id: m[0], reservation_id: resId, error: r.error });
-      } else {
-        // update Job_Materials status
-        for (let i = 1; i < matData.length; i++) {
-          if (matData[i][0] === m[0]) {
-            ss.getSheetByName('Job_Materials').getRange(i + 1, 8).setValue('issued');
-            break;
-          }
-        }
-      }
-    });
-
-    if (failed.length > 0) {
-      return { ok: false, error: 'issue_failed', failed };
-    }
-
-    updateJobStatus_(ss, jobId, 'in_progress', { started_at: formatISOBangkok(new Date()) });
-
-    logInfo('startJob', `${jobId} by ${info.emp_code}`);
-    return { ok: true, job_id: jobId };
-  } catch (e) {
-    logError('startJob', e.message, payload);
-    return { ok: false, error: e.message };
-  }
-}
-
-// ========== addQCPhoto ==========
-
-function addQCPhoto(payload) {
-  try {
-    const lineUserId = payload && payload.lineUserId;
-    const jobId = payload && payload.job_id;
-    if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
-    if (!jobId) return { ok: false, error: 'missing_job_id' };
-    if (!payload.image) return { ok: false, error: 'missing_image' };
-
-    const stage = payload.stage || 'middle';
-    if (['start', 'middle', 'end', 'failed'].indexOf(stage) === -1) {
-      return { ok: false, error: 'invalid_stage' };
-    }
-
-    const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
-    const ref = findJobRow_(ss, jobId);
-    if (!ref) return { ok: false, error: 'job_not_found' };
-
-    const headers = ss.getSheetByName('Job_Orders').getDataRange().getValues()[0];
-    const job = rowToJobObject_(headers, ref.row);
-
-    // เฉพาะ in_progress (ห้ามถ่ายลง cancelled/finalized job)
-    if (job.status !== 'in_progress') {
-      return { ok: false, error: 'invalid_status', current: job.status };
-    }
-
-    // permission: PM ถ่ายแทนได้ + Staff ถ่ายได้เฉพาะที่ assign ตัวเอง
-    const info = getPairedInfo_(lineUserId);
-    if (!isPM(lineUserId) && job.assigned_to_emp_code !== info.emp_code) {
-      return { ok: false, error: 'not_assigned_to_you' };
-    }
-
-    const now = new Date();
-    const qcId = nextId(ss, 'Job_QC_Photos', 'QC', true);
-
-    const yearMonth = Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM');
-    const subPath = `${yearMonth}/qc`;
-    const url = uploadImage(payload.image, subPath, `${qcId}.jpg`);
-    const thumbUrl = driveUrlToThumbnail_(url);
-
-    ss.getSheetByName('Job_QC_Photos').appendRow([
-      qcId, jobId, lineUserId,
-      thumbUrl, stage, payload.note || '',
-      formatISOBangkok(now),
-    ]);
-
-    logInfo('addQCPhoto', `${qcId} job=${jobId} stage=${stage}`);
-    return { ok: true, qc_id: qcId, photo_url: thumbUrl };
-  } catch (e) {
-    logError('addQCPhoto', e.message, payload);
-    return { ok: false, error: e.message };
-  }
-}
-
-// ========== closeJob ==========
-
-function closeJob(payload) {
-  try {
-    const lineUserId = payload && payload.lineUserId;
-    const jobId = payload && payload.job_id;
-    if (!isPairedStaff(lineUserId)) return { ok: false, error: 'not_paired_staff' };
-
-    const qtyActual = parseFloat(payload.qty_actual);
-    if (!qtyActual || qtyActual <= 0) return { ok: false, error: 'invalid_qty_actual' };
-
-    const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
-    const ref = findJobRow_(ss, jobId);
-    if (!ref) return { ok: false, error: 'job_not_found' };
-
-    const headers = ss.getSheetByName('Job_Orders').getDataRange().getValues()[0];
-    const job = rowToJobObject_(headers, ref.row);
-
-    if (job.status !== 'in_progress') return { ok: false, error: 'invalid_status', current: job.status };
-
-    // permission
-    const info = getPairedInfo_(lineUserId);
-    if (!isPM(lineUserId) && job.assigned_to_emp_code !== info.emp_code) {
-      return { ok: false, error: 'not_assigned_to_you' };
-    }
-
-    // ต้องมีรูป QC ≥ 1 ใบ
-    const qcData = ss.getSheetByName('Job_QC_Photos').getDataRange().getValues();
-    const qcCount = qcData.slice(1).filter(r => r[1] === jobId).length;
-    if (qcCount === 0) return { ok: false, error: 'need_qc_photo' };
-
-    const now = new Date();
-    updateJobStatus_(ss, jobId, 'completed', {
-      qty_actual: qtyActual,
-      completed_at: formatISOBangkok(now),
-    });
-
-    // push → PM
-    try {
-      const card = buildJobReadyForFinalizeCard({
-        job_id: jobId,
-        qty_planned: job.qty_planned,
-        qty_actual: qtyActual,
-        unit: job.unit,
-        actor_name: info.name,
-      });
-      pushToAllOwners([{ type: 'flex', altText: `${jobId} พร้อมปิดสมบูรณ์`, contents: card }]);
-    } catch (e) {
-      logWarn('closeJob_push_failed', e.message);
-    }
-
-    logInfo('closeJob', `${jobId} qty=${qtyActual}`);
-    return { ok: true, job_id: jobId };
-  } catch (e) {
-    logError('closeJob', e.message, payload);
-    return { ok: false, error: e.message };
-  }
-}
+// startJob / addQCPhoto / closeJob — deprecated (แทนด้วย stage actions ใน Stages.gs)
+// PM finalize ต้อง set qty_actual ก่อน finalize (frontend ใส่ใน finalize.html)
 
 // ========== finalizeJob (PM) ==========
 
@@ -680,6 +502,17 @@ function finalizeJob(payload) {
     const job = rowToJobObject_(headers, ref.row);
 
     if (job.status !== 'completed') return { ok: false, error: 'invalid_status', current: job.status };
+
+    // PM ใส่ qty_actual ตอน finalize (เพราะ closeJob ถูก deprecate, ไม่มีตัว set)
+    const qtyActualInput = parseFloat(payload.qty_actual);
+    if (qtyActualInput && qtyActualInput > 0) {
+      const qtyCol = headers.indexOf('qty_actual') + 1;
+      ss.getSheetByName('Job_Orders').getRange(ref.idx, qtyCol).setValue(qtyActualInput);
+      job.qty_actual = qtyActualInput;
+    }
+    if (!job.qty_actual || job.qty_actual <= 0) {
+      return { ok: false, error: 'missing_qty_actual' };
+    }
 
     const yieldPct = (job.qty_actual / job.qty_planned) * 100;
     const now = new Date();
@@ -776,20 +609,9 @@ function cancelJob(payload) {
       return { ok: false, error: 'cannot_cancel', current: job.status };
     }
 
-    // permission:
-    //   - Staff: cancel ได้เฉพาะ job ที่ assign ตัวเอง
-    //   - PM/Owner: cancel ได้ทั้งหมด
-    //   - OEM job ที่ pending_approval/approved: PM/Owner เท่านั้น
-    const info = getPairedInfo_(lineUserId);
-    const isPmOrOwner = isPM(lineUserId);
-    if (!isPmOrOwner) {
-      if (job.assigned_to_emp_code !== info.emp_code) {
-        return { ok: false, error: 'not_assigned_to_you' };
-      }
-      if (job.vendor_type === 'oem' &&
-          ['pending_approval', 'approved'].indexOf(job.status) >= 0) {
-        return { ok: false, error: 'oem_pre_assign_pm_only' };
-      }
+    // permission: เฉพาะ PM/Owner (station-based ไม่มี assigned_to แล้ว → Staff ปกติ cancel ไม่ได้)
+    if (!isPM(lineUserId)) {
+      return { ok: false, error: 'not_pm' };
     }
 
     // release all reservations

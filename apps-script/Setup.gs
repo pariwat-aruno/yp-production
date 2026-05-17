@@ -59,18 +59,20 @@ const SHEET_HEADERS = {
     'lot_id', 'reservation_id',
     'status', 'created_at',
   ],
-  // 11 stages per job (auto-create ตอน createJob)
+  // 10 stages per job (auto-create ตอน createJob) — ดู docs/stage-workflow.md
   'Production_Stages': [
     'stage_id', 'job_id', 'stage_code', 'stage_order',
     'status',  // pending | in_progress | completed
     'started_at', 'completed_at',
     'photo_count', 'note',
+    'rework_round',  // 0 = original, ++ ทุกครั้งที่ approveRework
   ],
   // รูปถ่ายต่อ stage (ทุก stage ต้อง ≥ 4 รูป)
   'Stage_Photos': [
     'photo_id', 'job_id', 'stage_code',
     'taken_by_line_user_id', 'photo_url',
     'note', 'taken_at',
+    'rework_round',  // ตาม Production_Stages.rework_round ของ stage นั้นตอนถ่าย
   ],
   'Job_Notes': [
     'note_id', 'job_id', 'type',
@@ -637,6 +639,226 @@ function seedSampleData() {
   }
 
   const msg = 'seedSampleData สำเร็จ:\n  ' + out.join('\n  ');
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Drop ข้อมูล job เดิม (ก่อน re-seed)
+ * ลบทุก row ของ:
+ *   - Job_Orders, Job_Materials, Job_Notes (ที่ type=report_issue/cancel ที่เกี่ยวกับ job)
+ *   - Production_Stages, Stage_Photos
+ *   - Pending_Changes (type=oem_job, reissue_material, rework, oem_issue_failed)
+ * เก็บ:
+ *   - Employees, User_Map, Pairing_Codes
+ *   - OEM_Vendors
+ *   - Config, Audit_Log, Logs
+ * รัน setupDatabase ก่อน (เพื่อให้ schema/Sheet ครบ)
+ */
+function dropOldJobs() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+  const out = [];
+  const clearSheet = (name) => {
+    const sh = ss.getSheetByName(name);
+    if (!sh) { out.push(`skip ${name} (not found)`); return; }
+    const last = sh.getLastRow();
+    if (last >= 2) {
+      sh.getRange(2, 1, last - 1, sh.getLastColumn()).clearContent();
+      out.push(`cleared ${name} (${last - 1} rows)`);
+    } else {
+      out.push(`empty ${name}`);
+    }
+  };
+  ['Job_Orders', 'Job_Materials', 'Job_Notes', 'Production_Stages', 'Stage_Photos', 'Pending_Changes'].forEach(clearSheet);
+  // ลบ tab Job_QC_Photos ทิ้งไม่ได้ผ่าน script ปลอดภัยกว่า — ปล่อยไว้
+  return 'dropOldJobs สำเร็จ:\n  ' + out.join('\n  ');
+}
+
+/**
+ * เพิ่ม QA staff (EMP-0011 ชื่อ "QA สมศรี" role=qa) — สำหรับ test
+ * idempotent — skip ถ้ามี QA แล้ว
+ */
+function addQAStaff() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+  const sh = ss.getSheetByName('Employees');
+  const data = sh.getDataRange().getValues();
+  const existingQA = data.slice(1).find(r => r[2] === 'qa' && r[3] === true);
+  if (existingQA) return `QA มีอยู่แล้ว: ${existingQA[0]} ${existingQA[1]}`;
+  sh.appendRow(['EMP-0011', 'QA สมศรี', 'qa', true, formatISOBangkok(new Date()), 'seed']);
+  return 'addQAStaff สำเร็จ — EMP-0011 QA สมศรี (role=qa) — เพิ่มแล้ว';
+}
+
+/**
+ * Re-seed v2: 10 jobs ใหม่ + stages พร้อมตาม status (ครอบคลุม flow ทุกแบบ)
+ *   - 2 finalized (10 stages done + finalized)
+ *   - 2 completed (10 stages done, รอ PM finalize)
+ *   - 2 in_progress (อยู่ stage กลางๆ)
+ *   - 1 on_hold (รอ rework approve)
+ *   - 1 approved (เพิ่งสร้าง รอ stage แรก)
+ *   - 1 pending_approval (OEM รอ Owner)
+ *   - 1 cancelled
+ *
+ * ต้อง dropOldJobs ก่อน + รัน setupDatabase แล้ว
+ */
+function reSeedSampleDataV2() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+  const out = [];
+  const now = new Date();
+  const isoNow = formatISOBangkok(now);
+  const fmt = (offsetDays) => formatISOBangkok(new Date(now.getTime() + offsetDays * 86400 * 1000));
+  const fmtDateOnly = (offsetDays) => Utilities.formatDate(
+    new Date(now.getTime() + offsetDays * 86400 * 1000), 'Asia/Bangkok', 'yyyy-MM-dd'
+  );
+
+  const userMap = ss.getSheetByName('User_Map').getDataRange().getValues();
+  const ownerRow = userMap.slice(1).find(r => r[1] === 'EMP-0001' && r[3] === true);
+  const ownerUid = ownerRow ? ownerRow[0] : 'U_owner';
+
+  // ---- Job_Orders (10 jobs — schema 25 cols) ----
+  const jobs = [
+    // job_id, vendor_type, oem_vendor_id, finished_material_id, recipe_id, qty_planned, qty_actual, yield_pct, unit,
+    //   source, status, created_by, created_at, approved_by, approved_at, current_stage,
+    //   started_at, completed_at, finalized_at, cost_total, note,
+    //   due_date, po_number, customer_contact, customer_phone
+    ['JOB-20260517-0001', 'in_house', '',          'MAT-FIN-001', 'REC-001', 100, 98,  98.0,  'kg', 'manual', 'finalized', ownerUid, fmt(-10), ownerUid, fmt(-10), 'qa_inspect', fmt(-9),  fmt(-7), fmt(-7), 0, 'งานเสร็จ in-house',      '', '', '', ''],
+    ['JOB-20260517-0002', 'oem',      'VEN-0001', 'MAT-FIN-002', 'REC-002', 50,  45,  90.0,  'kg', 'manual', 'finalized', ownerUid, fmt(-12), ownerUid, fmt(-12), 'qa_inspect', fmt(-11), fmt(-9), fmt(-9), 0, 'OEM ลูกค้าสวยใส',        fmtDateOnly(-7),  'PO-2026-0001', 'คุณนิด',   '081-234-5678'],
+    ['JOB-20260517-0003', 'in_house', '',          'MAT-FIN-001', 'REC-001', 200, 198, '',    'kg', 'manual', 'completed', ownerUid, fmt(-3),  ownerUid, fmt(-3),  'qa_inspect', fmt(-2),  fmt(-1), '',      0, 'รอ PM finalize',          '', '', '', ''],
+    ['JOB-20260517-0004', 'oem',      'VEN-0002', 'MAT-FIN-003', 'REC-003', 80,  '',  '',    'L',  'manual', 'completed', ownerUid, fmt(-4),  ownerUid, fmt(-4),  'qa_inspect', fmt(-3),  fmt(-1), '',      0, 'OEM Glow Up รอ finalize', fmtDateOnly(2),   'PO-GLOW-002',  'คุณแอน',   '082-345-6789'],
+    ['JOB-20260517-0005', 'in_house', '',          'MAT-FIN-002', 'REC-002', 60,  '',  '',    'kg', 'manual', 'in_progress', ownerUid, fmt(-2),  ownerUid, fmt(-2),  'mixing',      fmt(-1),  '',      '',      0, 'อยู่ stage ผสม',          '', '', '', ''],
+    ['JOB-20260517-0006', 'oem',      'VEN-0003', 'MAT-FIN-005', 'REC-005', 120, '',  '',    'L',  'manual', 'in_progress', ownerUid, fmt(-1),  ownerUid, fmt(-1),  'boxing',      fmt(0),   '',      '',      0, 'OEM Eternal',             fmtDateOnly(7),   'PO-ETERNAL-7', 'Mr. James','083-456-7890'],
+    ['JOB-20260517-0007', 'in_house', '',          'MAT-FIN-004', 'REC-004', 30,  '',  '',    'kg', 'manual', 'on_hold',    ownerUid, fmt(-1),  ownerUid, fmt(-1),  'filling_secondary', fmt(0), '', '', 0, 'รอ rework approve',     '', '', '', ''],
+    ['JOB-20260517-0008', 'in_house', '',          'MAT-FIN-001', 'REC-001', 150, '',  '',    'kg', 'manual', 'assigned',  ownerUid, fmt(0),   ownerUid, fmt(0),   'weighing',    '',       '',      '',      0, 'รอ staff เริ่ม weighing', '', '', '', ''],
+    ['JOB-20260517-0009', 'oem',      'VEN-0004', 'MAT-FIN-002', 'REC-002', 45,  '',  '',    'kg', 'manual', 'pending_approval', ownerUid, fmt(0),  '', '',         'weighing',    '',       '',      '',      0, 'OEM รอ Owner approve',    fmtDateOnly(14),  'PO-PURE-9',    'คุณพร',    '084-567-8901'],
+    ['JOB-20260517-0010', 'in_house', '',          'MAT-FIN-003', 'REC-003', 20,  '',  '',    'L',  'manual', 'cancelled', ownerUid, fmt(-5),  ownerUid, fmt(-5),  'weighing',    '',       '',      '',      0, '[CANCELLED] วัตถุดิบไม่พอ', '', '', '', ''],
+  ];
+  ss.getSheetByName('Job_Orders').getRange(ss.getSheetByName('Job_Orders').getLastRow() + 1, 1, jobs.length, 25).setValues(jobs);
+  out.push(`Job_Orders: +${jobs.length}`);
+
+  // ---- Job_Materials (≈ 30 — 3 per job) ----
+  const matIds = ['MAT-0001','MAT-0002','MAT-0003','MAT-0004','MAT-0005','MAT-0006'];
+  const jmtRows = [];
+  let nIdx = 1;
+  jobs.forEach((j, jIdx) => {
+    if (j[10] === 'cancelled') return;
+    const status = j[10] === 'finalized' || j[10] === 'completed' || j[10] === 'in_progress' || j[10] === 'on_hold' ? 'issued' : 'reserved';
+    for (let i = 0; i < 3; i++) {
+      const matId = matIds[(jIdx + i) % matIds.length];
+      const qty = 20 + i * 5;
+      jmtRows.push([
+        `JMT-20260517-${String(nIdx).padStart(4, '0')}`,
+        j[0], matId,
+        qty, status === 'issued' ? qty : '',
+        `LOT-SAMPLE-${(i + 1).toString().padStart(2, '0')}`,
+        `RES-20260517-${String(nIdx).padStart(4, '0')}`,
+        status, fmt(-10 + jIdx),
+      ]);
+      nIdx++;
+    }
+  });
+  ss.getSheetByName('Job_Materials').getRange(ss.getSheetByName('Job_Materials').getLastRow() + 1, 1, jmtRows.length, 9).setValues(jmtRows);
+  out.push(`Job_Materials: +${jmtRows.length}`);
+
+  // ---- Production_Stages (10 per non-cancelled job) ----
+  const stageCodes = ['weighing','mixing','bulk_waiting','filling_primary','filling_secondary','boxing','shrink_wrap','lot_stamping','cartoning','qa_inspect'];
+  const stageRows = [];
+  let sIdx = 1;
+  jobs.forEach((j) => {
+    if (j[10] === 'cancelled' || j[10] === 'pending_approval') {
+      // pending_approval ยังไม่สร้าง stages (สร้างตอน approve เป็น assigned) — แต่ของเราใส่ stages ไว้แล้วทั้ง 10 = pending
+      if (j[10] === 'cancelled') return;
+    }
+    const jobId = j[0];
+    const status = j[10];
+    const currentStage = j[15];  // current_stage
+    const currentOrder = stageCodes.indexOf(currentStage) + 1;
+
+    stageCodes.forEach((code, idx) => {
+      const order = idx + 1;
+      let stageStatus, startedAt, completedAt, photoCount;
+      if (status === 'finalized' || status === 'completed') {
+        // ทุก stage = completed
+        stageStatus = 'completed';
+        startedAt = fmt(-10 + idx);
+        completedAt = fmt(-10 + idx + 1);
+        photoCount = 4;
+      } else if (status === 'in_progress' || status === 'on_hold') {
+        if (order < currentOrder) {
+          stageStatus = 'completed';
+          startedAt = fmt(-3 + idx);
+          completedAt = fmt(-2 + idx);
+          photoCount = 4;
+        } else if (order === currentOrder) {
+          stageStatus = 'in_progress';
+          startedAt = fmt(0);
+          completedAt = '';
+          photoCount = status === 'on_hold' ? 4 : 2;  // on_hold = ครบแล้วแต่ค้างรอ rework, in_progress = ครึ่งทาง
+        } else {
+          stageStatus = 'pending';
+          startedAt = '';
+          completedAt = '';
+          photoCount = 0;
+        }
+      } else {
+        // assigned / pending_approval — ทุก stage = pending
+        stageStatus = 'pending';
+        startedAt = '';
+        completedAt = '';
+        photoCount = 0;
+      }
+      stageRows.push([
+        `STG-20260517-${String(sIdx).padStart(4, '0')}`,
+        jobId, code, order,
+        stageStatus, startedAt, completedAt,
+        photoCount, '',
+        0,  // rework_round
+      ]);
+      sIdx++;
+    });
+  });
+  ss.getSheetByName('Production_Stages').getRange(ss.getSheetByName('Production_Stages').getLastRow() + 1, 1, stageRows.length, 10).setValues(stageRows);
+  out.push(`Production_Stages: +${stageRows.length} (${jobs.filter(j => j[10] !== 'cancelled').length} jobs × 10 stages)`);
+
+  // ---- Stage_Photos (placeholder ~ 4 ต่อ stage ที่ completed/in_progress) ----
+  const placeholderImg = 'https://via.placeholder.com/600x400/c8102e/ffffff?text=Stage+Sample';
+  const photoRows = [];
+  let pIdx = 1;
+  stageRows.forEach((sr) => {
+    const count = parseInt(sr[7], 10);
+    for (let k = 0; k < count; k++) {
+      photoRows.push([
+        `SP-20260517-${String(pIdx).padStart(4, '0')}`,
+        sr[1], sr[2],
+        ownerUid, placeholderImg,
+        `auto-seed photo ${k+1}`,
+        sr[6] || sr[5] || isoNow,
+        0,  // rework_round
+      ]);
+      pIdx++;
+    }
+  });
+  if (photoRows.length > 0) {
+    ss.getSheetByName('Stage_Photos').getRange(ss.getSheetByName('Stage_Photos').getLastRow() + 1, 1, photoRows.length, 8).setValues(photoRows);
+  }
+  out.push(`Stage_Photos: +${photoRows.length}`);
+
+  // ---- Pending_Changes (3 — 1 rework, 1 oem approval, 1 oem_issue_failed) ----
+  const pendings = [
+    ['PND-20260517-0001', 'oem_job',          JSON.stringify({job_id:'JOB-20260517-0009', vendor_id:'VEN-0004', qty:45}),                                       ownerUid, fmt(0),  'pending',  '',       '',      ''],
+    ['PND-20260517-0002', 'rework',           JSON.stringify({job_id:'JOB-20260517-0007', from_stage:'filling_secondary', back_to_stage:'bulk_waiting', reason:'สูตรไม่ตรง spec ต้องผสมใหม่'}), ownerUid, fmt(0), 'pending', '', '', ''],
+    ['PND-20260517-0003', 'oem_issue_failed', JSON.stringify({job_id:'JOB-20260517-0002', error:'mock - Stock API timeout', lot_no:'JOB-20260517-0002'}),       ownerUid, fmt(-9), 'pending',  '',       '',      ''],
+  ];
+  ss.getSheetByName('Pending_Changes').getRange(ss.getSheetByName('Pending_Changes').getLastRow() + 1, 1, pendings.length, 9).setValues(pendings);
+  out.push(`Pending_Changes: +${pendings.length}`);
+
+  // ---- Job_Notes (2) ----
+  const notes = [
+    ['NOTE-20260517-0001', 'JOB-20260517-0005', 'report_issue', ownerUid, 'เครื่องเร่งไฟ trip ระหว่างผลิต', 'open',     '', '', fmt(0)],
+    ['NOTE-20260517-0002', 'JOB-20260517-0001', 'general',      ownerUid, 'งานเสร็จดีไม่มีปัญหา',           'open',     '', '', fmt(-7)],
+  ];
+  ss.getSheetByName('Job_Notes').getRange(ss.getSheetByName('Job_Notes').getLastRow() + 1, 1, notes.length, 9).setValues(notes);
+  out.push(`Job_Notes: +${notes.length}`);
+
+  const msg = 'reSeedSampleDataV2 สำเร็จ:\n  ' + out.join('\n  ');
   Logger.log(msg);
   return msg;
 }

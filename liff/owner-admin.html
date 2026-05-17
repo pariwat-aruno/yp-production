@@ -144,33 +144,58 @@
         const r = await api.post('listPending', { lineUserId: state.lineUserId });
         const list = r.pending || [];
         if (!list.length) { wrap.innerHTML = '<div class="empty">ไม่มีคำขออนุมัติ</div>'; return; }
+        const typeLabels = {
+          oem_job: 'OEM Job',
+          reissue_material: 'เบิกซ้ำ',
+          rework: '⚠️ ขอ Rework',
+          oem_issue_failed: '⚠️ OEM Issue Failed',
+        };
+
+        function summary(p) {
+          if (p.type === 'rework') {
+            return `${p.payload.from_stage} → ${p.payload.back_to_stage} : ${p.payload.reason || '-'}`;
+          }
+          if (p.type === 'oem_issue_failed') {
+            return `Job ${p.payload.job_id} — Stock issue ผิดพลาด: ${p.payload.error}`;
+          }
+          return JSON.stringify(p.payload).slice(0, 200);
+        }
+
         wrap.innerHTML = list.map(p => {
-          const typeLabel = { oem_job: 'OEM Job', reissue_material: 'เบิกซ้ำ' }[p.type] || p.type;
+          const typeLabel = typeLabels[p.type] || p.type;
+          const showButtons = ['oem_job', 'reissue_material', 'rework'].indexOf(p.type) >= 0;
           return `
             <div class="item">
               <div class="item-title">${typeLabel}: ${p.payload.job_id || ''}</div>
               <div class="item-meta">โดย: ${p.proposer_name} · ${fmt(p.proposed_at)}</div>
-              <div class="item-meta" style="margin-top:6px">${JSON.stringify(p.payload).slice(0, 200)}</div>
-              <div class="row-actions">
-                <button class="btn-small success" data-action="approve" data-id="${p.pending_id}" data-type="${p.type}">อนุมัติ</button>
-                <button class="btn-small danger" data-action="reject" data-id="${p.pending_id}" data-type="${p.type}">ปฏิเสธ</button>
-              </div>
+              <div class="item-meta" style="margin-top:6px; font-size:12px">${summary(p)}</div>
+              ${showButtons ? `
+                <div class="row-actions">
+                  <button class="btn-small success" data-action="approve" data-id="${p.pending_id}" data-type="${p.type}">อนุมัติ</button>
+                  <button class="btn-small danger" data-action="reject" data-id="${p.pending_id}" data-type="${p.type}">ปฏิเสธ</button>
+                </div>
+              ` : ''}
             </div>
           `;
         }).join('');
+
+        const ACTION_MAP = {
+          oem_job:          { approve: 'approveOEMJob',      reject: 'rejectOEMJob' },
+          reissue_material: { approve: 'approveReissue',     reject: 'rejectReissue' },
+          rework:           { approve: 'approveRework',      reject: 'rejectRework' },
+        };
 
         wrap.querySelectorAll('[data-action]').forEach(btn => {
           btn.addEventListener('click', async () => {
             const action = btn.getAttribute('data-action');
             const id = btn.getAttribute('data-id');
             const type = btn.getAttribute('data-type');
-            const apiAction = type === 'oem_job'
-              ? (action === 'approve' ? 'approveOEMJob' : 'rejectOEMJob')
-              : (action === 'approve' ? 'approveReissue' : 'rejectReissue');
+            const apiAction = (ACTION_MAP[type] || {})[action];
+            if (!apiAction) { alert('ไม่รู้ action: ' + type); return; }
             const note = action === 'reject' ? (prompt('เหตุผล:') || '') : '';
             if (action === 'reject' && note === null) return;
             try {
-              await api.post(apiAction, { lineUserId: state.lineUserId, pending_id: id, decision_note: note });
+              await api.post(apiAction, { lineUserId: state.lineUserId, pending_id: id, decision_note: note, note });
               loadApprovals();
             } catch (e) { alert('Error: ' + (e.message || e)); }
           });

@@ -82,9 +82,8 @@
       </div>
     </div>
 
-    <div class="field">
-      <div class="label">มอบหมายให้พนักงาน <span style="color:var(--cherry)">*</span></div>
-      <select id="assigned-to"><option value="">-- เลือกพนักงาน --</option></select>
+    <div class="field" style="background:#fef3c7; padding:10px; border-radius:6px; border:1px solid #fde68a;">
+      <div style="font-size:12px;color:#78350f">📋 หลังสร้าง: ใครก็เข้ามาทำ stage แรก (ชั่งตวง) ได้ — station-based</div>
     </div>
 
     <div class="field">
@@ -123,7 +122,6 @@
       unit: document.getElementById('unit'),
       bomSection: document.getElementById('bom-section'),
       bomList: document.getElementById('bom-list'),
-      assignedTo: document.getElementById('assigned-to'),
       note: document.getElementById('note'),
       btnSubmit: document.getElementById('btn-submit'),
     };
@@ -143,13 +141,12 @@
       const ok = els.material.value
         && els.recipeId.value.trim()
         && parseFloat(els.qty.value) > 0
-        && els.assignedTo.value
         && recipe
         && (vendorType === 'in_house' || els.vendor.value);
       els.btnSubmit.disabled = !ok;
     }
 
-    [els.material, els.recipeId, els.qty, els.assignedTo, els.vendor].forEach(el => {
+    [els.material, els.recipeId, els.qty, els.vendor].forEach(el => {
       el.addEventListener('input', updateSubmit);
       el.addEventListener('change', updateSubmit);
     });
@@ -183,11 +180,7 @@
         els.vendor.innerHTML = '<option value="">-- เลือกลูกค้า --</option>' +
           vendors.map(v => `<option value="${v.vendor_id}">${v.name}</option>`).join('');
 
-        // load employees
-        const er = await api.post('listEmployees', { lineUserId: state.lineUserId });
-        employees = (er.employees || []).filter(e => e.is_active);
-        els.assignedTo.innerHTML = '<option value="">-- เลือกพนักงาน --</option>' +
-          employees.map(e => `<option value="${e.emp_code}">${e.name} (${e.emp_code})</option>`).join('');
+        // station-based — ไม่ต้อง assign staff (ใครก็เข้ามาทำ stage ได้)
       } catch (err) {
         showError(els.err, 'Error: ' + (err.message || err));
       }
@@ -275,7 +268,6 @@
         recipe_id: els.recipeId.value.trim(),
         qty_planned: parseFloat(els.qty.value),
         unit: els.unit.value.trim(),
-        assigned_to_emp_code: els.assignedTo.value,
         materials: matsPayload,
         note: els.note.value.trim(),
       };

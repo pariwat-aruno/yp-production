@@ -12,9 +12,11 @@
     .yield-good { color:#065f46; font-weight:700; }
     .yield-warn { color:#d97706; font-weight:700; }
     .yield-bad { color:#b91c1c; font-weight:700; }
-    .qc-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:4px; margin:8px 0; }
+    .qc-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; margin:8px 0; }
     .qc-grid img { width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:4px; }
     .empty { padding:30px; text-align:center; color:var(--muted); }
+    .qty-input { display:flex; gap:6px; align-items:center; margin:8px 0; }
+    .qty-input input { flex:1; padding:8px; font-size:13px; border:1px solid #d1d5db; border-radius:4px; }
   </style>
 </head>
 <body>
@@ -22,7 +24,7 @@
     <img class="logo" src="./img/logo.jpg" alt="logo" onerror="this.style.display='none'" />
     <div class="brand">YP PRODUCTION</div>
     <h1>ปิดสมบูรณ์</h1>
-    <div class="subtitle">งานที่ Staff ปิดแล้ว รอ PM ตรวจและปิดสมบูรณ์</div>
+    <div class="subtitle">งานที่ QA ผ่านแล้ว — ใส่ qty จริง + กด finalize</div>
 
     <div id="error" class="error" style="display:none"></div>
     <div id="list"><div class="empty">กำลังโหลด...</div></div>
@@ -52,16 +54,17 @@
         const jobs = r.jobs || [];
 
         if (!jobs.length) {
-          wrap.innerHTML = '<div class="empty">ไม่มีงานที่รอปิดสมบูรณ์</div>';
+          wrap.innerHTML = '<div class="empty">ไม่มีงานที่รอ finalize</div>';
           return;
         }
 
         wrap.innerHTML = '';
         for (const j of jobs) {
-          const detail = await api.post('getJobDetail', { lineUserId: state.lineUserId, job_id: j.job_id });
-          const yieldPct = (j.qty_actual / j.qty_planned) * 100;
-          const cls = yieldPct >= 95 ? 'yield-good' : (yieldPct >= 85 ? 'yield-warn' : 'yield-bad');
+          // ดู photos จาก stage qa_inspect (รูปสุดท้ายของงาน)
+          const progress = await api.post('getJobStageProgress', { lineUserId: state.lineUserId, job_id: j.job_id });
+          const qaPhotos = (progress.photos_by_stage && progress.photos_by_stage['qa_inspect']) || [];
           const isOEM = j.vendor_type === 'oem';
+          const hasQtyActual = j.qty_actual && parseFloat(j.qty_actual) > 0;
 
           const div = document.createElement('div');
           div.className = 'job-card';
@@ -70,13 +73,14 @@
               ${j.job_id} ${isOEM ? '<span style="background:#fbbf24;color:#78350f;font-size:10px;padding:2px 6px;border-radius:4px">OEM</span>' : ''}
             </div>
             <div class="job-meta">${j.finished_material_id} · ตามแผน ${j.qty_planned} ${j.unit || ''}</div>
-            <div style="margin-bottom:8px">
-              ผลิตจริง: <strong>${j.qty_actual} ${j.unit || ''}</strong> · Yield: <span class="${cls}">${yieldPct.toFixed(1)}%</span>
+            ${isOEM && j.vendor_name ? `<div class="job-meta">ลูกค้า: ${j.vendor_name}</div>` : ''}
+            ${qaPhotos.length > 0 ? `<div class="qc-grid">${qaPhotos.slice(0, 8).map(p => `<img src="${p.photo_url}" alt=""/>`).join('')}</div>` : ''}
+            <div class="qty-input">
+              <label style="font-size:13px;color:#374151">qty ผลิตได้:</label>
+              <input type="number" data-qty="${j.job_id}" inputmode="decimal" placeholder="${j.qty_planned}" value="${hasQtyActual ? j.qty_actual : ''}" step="0.01" min="0" />
+              <span style="font-size:12px;color:#6b7280">${j.unit || ''}</span>
             </div>
-            <div class="qc-grid">
-              ${(detail.qc_photos || []).slice(0, 6).map(p => `<img src="${p.photo_url}" alt=""/>`).join('')}
-            </div>
-            <button class="btn-primary" data-job="${j.job_id}" data-yield="${yieldPct}">ปิดสมบูรณ์</button>
+            <button class="btn-primary" data-job="${j.job_id}" data-planned="${j.qty_planned}">ปิดสมบูรณ์ (finalize)</button>
           `;
           wrap.appendChild(div);
         }
@@ -84,8 +88,15 @@
         wrap.querySelectorAll('[data-job]').forEach(btn => {
           btn.addEventListener('click', async () => {
             const jobId = btn.getAttribute('data-job');
-            const yieldPct = parseFloat(btn.getAttribute('data-yield'));
-            let confirmMsg = `ปิดสมบูรณ์ ${jobId}?`;
+            const planned = parseFloat(btn.getAttribute('data-planned'));
+            const qtyEl = wrap.querySelector(`[data-qty="${jobId}"]`);
+            const qtyActual = parseFloat(qtyEl.value);
+            if (!qtyActual || qtyActual <= 0) {
+              alert('ใส่ qty ผลิตจริงก่อน');
+              return;
+            }
+            const yieldPct = (qtyActual / planned) * 100;
+            let confirmMsg = `ปิดสมบูรณ์ ${jobId}? Yield ${yieldPct.toFixed(1)}%`;
             if (yieldPct < 95) {
               confirmMsg = `⚠️ Yield ต่ำ (${yieldPct.toFixed(1)}%) ยืนยันปิดสมบูรณ์ ${jobId}?`;
             }
@@ -93,13 +104,15 @@
             btn.disabled = true;
             btn.textContent = 'กำลังปิด...';
             try {
-              await api.post('finalizeJob', { lineUserId: state.lineUserId, job_id: jobId });
-              alert(`ปิดสมบูรณ์เรียบร้อย\nYield: ${yieldPct.toFixed(1)}%`);
+              const r = await api.post('finalizeJob', { lineUserId: state.lineUserId, job_id: jobId, qty_actual: qtyActual });
+              let alertMsg = `ปิดสมบูรณ์เรียบร้อย\nYield: ${yieldPct.toFixed(1)}%`;
+              if (r.oem_issue_failed) alertMsg += '\n⚠️ OEM ship-out fail — เช็ค Owner Admin → Approvals';
+              alert(alertMsg);
               location.reload();
             } catch (err) {
               alert('Error: ' + (err.message || err));
               btn.disabled = false;
-              btn.textContent = 'ปิดสมบูรณ์';
+              btn.textContent = 'ปิดสมบูรณ์ (finalize)';
             }
           });
         });

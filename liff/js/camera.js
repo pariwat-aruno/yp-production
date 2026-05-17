@@ -41,10 +41,20 @@ export function captureFromVideo(videoEl, maxWidth = 1280, quality = 0.85) {
 }
 
 /**
- * จับรูปจากกล้อง + ฝัง timestamp + label ลงในรูป (tamper-resistant)
- * label = ข้อความ slot เช่น "เช้า"
+ * จับรูปจากกล้อง + ฝัง stamp 3 บรรทัดลงในรูป (tamper-resistant)
+ *
+ * opts: {
+ *   stageLabel: string  // เช่น "ชั่งตวง"
+ *   batchNo:    string  // เช่น "JOB-20260517-0008"
+ *   actorName:  string  // เช่น "มาลี"
+ * }
+ *
+ * Stamp:
+ *   {stageLabel} · {batchNo}
+ *   {actorName} · {YYYY-MM-DD HH:mm:ss}
+ *   YP PRODUCTION
  */
-export function captureFromVideoWithStamp(videoEl, label, maxWidth = 1280, quality = 0.85) {
+export function captureFromVideoWithStamp(videoEl, opts, maxWidth = 1280, quality = 0.85) {
   const w = videoEl.videoWidth;
   const h = videoEl.videoHeight;
   if (!w || !h) throw new Error('กล้องยังไม่พร้อม');
@@ -55,33 +65,46 @@ export function captureFromVideoWithStamp(videoEl, label, maxWidth = 1280, quali
   const ctx = canvas.getContext('2d');
   ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
 
-  // overlay: timestamp + label + brand ที่มุมล่าง
+  // backward-compat: ถ้า opts เป็น string → ใช้เป็น stageLabel (legacy)
+  if (typeof opts === 'string') opts = { stageLabel: opts };
+  opts = opts || {};
+
   const now = new Date();
-  const opts = { timeZone: 'Asia/Bangkok', hour12: false };
-  const dateStr = now.toLocaleDateString('en-CA', { ...opts, year: 'numeric', month: '2-digit', day: '2-digit' });
-  const timeStr = now.toLocaleTimeString('en-GB',  { ...opts, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const stamp = (label ? label + '  •  ' : '') + dateStr + ' ' + timeStr;
-  const brand = CONFIG.BRAND_NAME || 'Stock App';
+  const tzOpts = { timeZone: 'Asia/Bangkok', hour12: false };
+  const dateStr = now.toLocaleDateString('en-CA', { ...tzOpts, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const timeStr = now.toLocaleTimeString('en-GB',  { ...tzOpts, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  // 3 lines
+  const line1 = [opts.stageLabel, opts.batchNo].filter(Boolean).join(' · ');
+  const line2 = [opts.actorName, `${dateStr} ${timeStr}`].filter(Boolean).join(' · ');
+  const brand = CONFIG.BRAND_NAME || 'YP Production';
 
   const fontSize = Math.max(16, Math.round(canvas.width / 32));
   const padX = Math.round(canvas.width * 0.025);
   const padY = Math.round(fontSize * 0.55);
   const lineH = fontSize + padY;
-  const bandH = lineH * 2 + padY;
+  const bandH = lineH * 3 + padY;  // 3 บรรทัด
 
   // semi-transparent dark band ที่ bottom
-  ctx.fillStyle = 'rgba(17, 24, 39, 0.72)';
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.78)';
   ctx.fillRect(0, canvas.height - bandH, canvas.width, bandH);
 
-  // text — stamp ใหญ่กว่า, brand เล็ก
-  ctx.fillStyle = '#ffffff';
   ctx.textBaseline = 'top';
-  ctx.font = 'bold ' + fontSize + 'px -apple-system, "Helvetica Neue", "Sukhumvit Set", sans-serif';
-  ctx.fillText(stamp, padX, canvas.height - bandH + padY * 0.8);
 
+  // line 1: stage · batch (เด่นสุด)
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold ' + fontSize + 'px -apple-system, "Helvetica Neue", "Sukhumvit Set", sans-serif';
+  ctx.fillText(line1, padX, canvas.height - bandH + padY * 0.6);
+
+  // line 2: actor · datetime
+  ctx.fillStyle = '#f5f5f5';
+  ctx.font = Math.round(fontSize * 0.82) + 'px -apple-system, "Helvetica Neue", "Sukhumvit Set", sans-serif';
+  ctx.fillText(line2, padX, canvas.height - bandH + lineH + padY * 0.4);
+
+  // line 3: brand (เล็ก)
   ctx.fillStyle = '#fbeaed';
-  ctx.font = Math.round(fontSize * 0.7) + 'px -apple-system, "Helvetica Neue", "Sukhumvit Set", sans-serif';
-  ctx.fillText(brand, padX, canvas.height - lineH + padY * 0.4);
+  ctx.font = Math.round(fontSize * 0.65) + 'px -apple-system, "Helvetica Neue", "Sukhumvit Set", sans-serif';
+  ctx.fillText(brand, padX, canvas.height - bandH + lineH * 2 + padY * 0.3);
 
   return canvas.toDataURL('image/jpeg', quality);
 }
